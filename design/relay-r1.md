@@ -266,6 +266,7 @@ Configuration, lowest first (conventions §3): shipped defaults; `~/.config/agen
 - `push` (`RELAY_ROW`): pushing is the owner's act, and a row never pushes (its pushurl deny is the braces, §7).
 - `nested-run` (`RELAY_ROW`): only a row starting a night inside a night makes a fork storm; the owner builds, installs and runs the relay.
 - `helper-relay` (`agent_id` / `agent_type`, AR40): the guard keys on the hook's `agent_id` / `agent_type`, so a helper of any session is held from building the relay and from `run`, `plan` (`--rows` too), `gate`, `resume`, `stop`, `kill` and `clean`, while the sessions that start nights are not.
+- `helper-write` (`agent_type`, PW1): the guard keys on the hook's `agent_type`, exactly `adversary` after its last `:`, with or without an `agent_id`, so a `Write`, `Edit`, `MultiEdit` or `NotebookEdit` by that type, in a row or outside one, is held to a path strictly under `/tmp` or `TMPDIR`, on no file yet or on a regular one with no other link, and neither folder counts where it is `/`, the home or a folder that holds the home; it only denies, never allows, and no other type meets it.
 - the `RowShapes` (`RELAY_ROW`): a row's git stays in its own tree and moves no branch but by the gate's merge; the owner's git names any tree.
 - the file door (`RELAY_ROW`): a row writes nothing under `.git`, the state root or the pid dir; the owner edits what they own.
 - Stop (`inSitting`): a sitting ends on a commit; the owner's session ends when the owner says, dirty or not, so no hook pushes an agent to discard the owner's work.

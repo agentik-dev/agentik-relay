@@ -47,7 +47,7 @@ func Run(event string, stdin io.Reader, stdout io.Writer, env func(string) strin
 }
 
 // answer is one event's answer. A panic is the empty answer, but for the one
-// bashDoor recovers first and answers with a deny.
+// bashDoor or probeDoor recovers first and answers with a deny.
 func answer(event string, stdin io.Reader, env func(string) string, fx Effects) (out any) {
 	defer func() {
 		if recover() != nil {
