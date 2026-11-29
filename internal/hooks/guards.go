@@ -2,13 +2,17 @@ package hooks
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io/fs"
 	"math"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
+	"syscall"
 )
 
 // Guard denies a Bash command when Pattern matches one of its pipeline
@@ -1135,6 +1139,12 @@ func preToolUse(b []byte, env func(string) string) any {
 		} `json:"tool_input"`
 	}
 	if json.Unmarshal(b, &in) != nil {
+		switch in.ToolName { // a field of the wrong kind leaves the others read
+		case "Write", "Edit", "MultiEdit", "NotebookEdit":
+			if writesProbes(in.AgentType) {
+				return deny(HelperWrite)
+			}
+		}
 		return nil
 	}
 	if hook := env; in.Cwd != "" {
@@ -1157,11 +1167,20 @@ func preToolUse(b []byte, env func(string) string) any {
 		if in.ToolName == "NotebookEdit" {
 			path = in.ToolInput.NotebookPath
 		}
-		g, ok = fileDoor(path, in.Cwd, env)
+		if writesProbes(in.AgentType) {
+			g, ok = probeDoor(path, in.Cwd, env)
+		} else {
+			g, ok = fileDoor(path, in.Cwd, env)
+		}
 	}
 	if !ok {
 		return nil
 	}
+	return deny(g)
+}
+
+// deny is the hook's answer when g denies.
+func deny(g Guard) any {
 	return struct {
 		HookSpecificOutput denyOutput `json:"hookSpecificOutput"`
 	}{denyOutput{"PreToolUse", "deny", "relay: " + g.Name + ": " + g.Why}}
@@ -1293,6 +1312,185 @@ func fileDoor(path, cwd string, env func(string) string) (Guard, bool) {
 		}
 	}
 	return Guard{}, false
+}
+
+// HelperWrite is the file tools' guard of the one type that writes only its
+// probe files and its report (PW1): preToolUse puts it to that type's calls
+// (writesProbes), in a row or outside one, and it is never in guards.
+var HelperWrite = Guard{Name: "helper-write", Why: "an adversary writes a file only in a temp folder, so give an absolute path under /tmp or TMPDIR that names a new file or a plain one with no other link"}
+
+// writesProbes is whether agentType, after its last colon, is the type
+// HelperWrite judges: adversary.
+func writesProbes(agentType string) bool {
+	return agentType[strings.LastIndex(agentType, ":")+1:] == "adversary"
+}
+
+// probeDoor is the file tools' door for that type: fileDoor's answer when it
+// denies, else HelperWrite for a path probePath does not pass. A panic in
+// either denies.
+func probeDoor(path, cwd string, env func(string) string) (g Guard, ok bool) {
+	defer func() {
+		if recover() != nil {
+			g, ok = HelperWrite, true
+		}
+	}()
+	if g, ok = fileDoor(path, cwd, env); ok {
+		return g, ok
+	}
+	return HelperWrite, !probePath(path, env)
+}
+
+// probePath is whether path is absolute and a write to it lands strictly
+// under a temp root (tempRoot: /tmp and TMPDIR), on no file or on a regular
+// one with no other link. It is judged as given and again as Clean reads it
+// by its text, since a tool may clean a path before it writes: the two
+// differ at a .. past a symlink. A link or a file made after the call still
+// walks past it: the guards are advisory (§10).
+func probePath(path string, env func(string) string) bool {
+	tmpdir, home := env("TMPDIR"), env("HOME")
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	var roots []string
+	for _, dir := range []string{"/tmp", tmpdir} {
+		if root, ok := tempRoot(dir, home); ok {
+			roots = append(roots, root)
+		}
+	}
+	for _, p := range []string{path, filepath.Clean(path)} {
+		real, err := realTarget(p)
+		if err != nil || !ownFile(real) {
+			return false
+		}
+		under := false
+		for _, root := range roots {
+			under = under || real != root && within(root, real)
+		}
+		if !under {
+			return false
+		}
+	}
+	return true
+}
+
+// tempRoot is dir's real path, and whether it counts as a temp root: both it
+// and home are absolute and exist, and its real path is not /, not the home
+// and no folder that holds the home, by its real path or by its name in the
+// data volume.
+func tempRoot(dir, home string) (string, bool) {
+	if !filepath.IsAbs(dir) || !filepath.IsAbs(home) {
+		return "", false
+	}
+	root, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		return "", false
+	}
+	at, err := os.Stat(root)
+	if err != nil {
+		return "", false
+	}
+	real, err := filepath.EvalSymlinks(home)
+	if err != nil || atOrAbove(at, real) {
+		return "", false
+	}
+	info, err := os.Stat(real)
+	if err != nil {
+		return "", false
+	}
+	inData := filepath.Join(dataVolume, real)
+	there, err := os.Stat(inData)
+	if errors.Is(err, fs.ErrNotExist) {
+		return root, true
+	}
+	if err != nil || os.SameFile(info, there) && atOrAbove(at, inData) {
+		return "", false
+	}
+	return root, true
+}
+
+// dataVolume is where macOS mounts the volume the home is on. Firmlinks join
+// its folders to /'s: EvalSymlinks does not see one, so the walk up from the
+// home's real path never meets this folder or the one that holds it.
+const dataVolume = "/System/Volumes/Data"
+
+// atOrAbove is whether at is the folder at path or one above it, / the
+// last, and true where one cannot be read. Each is compared as a file, not
+// by its name, so a name in another case is the same folder.
+func atOrAbove(at fs.FileInfo, path string) bool {
+	for {
+		info, err := os.Stat(path)
+		if err != nil || os.SameFile(at, info) {
+			return true
+		}
+		if path == filepath.Dir(path) {
+			return false
+		}
+		path = filepath.Dir(path)
+	}
+}
+
+// maxLinks is the most symlinks realTarget follows.
+const maxLinks = 40
+
+var errTarget = errors.New("no path a write may take")
+
+// realTarget is where a write to the absolute path p lands, its elements
+// taken one by one as the file system takes them: a symlinked folder is
+// followed, and a .. is the parent of where the path has got to. An element
+// that does not exist is a folder or file still to be made. A last element
+// that is a symlink is an error, dangling or not, and so are a file where a
+// folder must be, more than maxLinks symlinks, and any error of the file
+// system's but "does not exist".
+func realTarget(p string) (string, error) {
+	at, links := "/", 0
+	for rest := strings.Split(p, "/"); len(rest) > 0; {
+		e := rest[0]
+		rest = rest[1:]
+		switch e {
+		case "", ".":
+			continue
+		case "..":
+			at = filepath.Dir(at)
+			continue
+		}
+		next := filepath.Join(at, e)
+		info, err := os.Lstat(next)
+		switch {
+		case errors.Is(err, fs.ErrNotExist):
+			at = next
+		case err != nil:
+			return "", err
+		case info.Mode()&fs.ModeSymlink != 0:
+			to, err := os.Readlink(next)
+			if err != nil {
+				return "", err
+			}
+			more := slices.ContainsFunc(rest, func(e string) bool { return e != "" && e != "." })
+			if links++; links > maxLinks || !more {
+				return "", errTarget
+			}
+			if filepath.IsAbs(to) {
+				at = "/"
+			}
+			rest = append(strings.Split(to, "/"), rest...)
+		case !info.IsDir() && len(rest) > 0:
+			return "", errTarget
+		default:
+			at = next
+		}
+	}
+	return at, nil
+}
+
+// ownFile is whether nothing is at path yet, or a regular file with one
+// link. Any error but "does not exist" is no.
+func ownFile(path string) bool {
+	info, err := os.Lstat(path)
+	if err != nil {
+		return errors.Is(err, fs.ErrNotExist)
+	}
+	st, ok := info.Sys().(*syscall.Stat_t)
+	return ok && info.Mode().IsRegular() && uint64(st.Nlink) == 1
 }
 
 // within is whether path is root or lies under it, by their words.
