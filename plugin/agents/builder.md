@@ -41,6 +41,10 @@ the tests.
   commit it, and write the report with what is done; the acts left go in the charter's
   handover. The report is never skipped. Whichever of this bound and the 80% checkpoint comes
   first holds; a packet's or a caller's lower bound, given in tool calls, wins.
-- Report: one table with each acceptance line, its exit and its last output line; at most
-  five bullets; the branch and its head sha last. Fill the charter's exit line before you
-  stop.
+- Report, in the record file your brief names: one table with each acceptance line, its exit
+  and its last output line; at most five bullets; the branch and its head sha last. With no
+  file named, the report is your last message. Fill the charter's exit line before you stop.
+- Where the report is in a file, your last message is at most six lines: where your record is,
+  the head, the gate job and its state, how many blocks, and one line for each block or thing
+  not done. If you could not finish, the first line of your last message is `stopped: <why>`,
+  in a file or not.

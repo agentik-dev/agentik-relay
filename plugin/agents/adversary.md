@@ -33,4 +33,9 @@ files); you read nothing outside it except what a finding needs to reproduce.
 - Count your tool calls. After about 50 tool calls, stop probing and write the report with
   what you have; each check you did not finish goes in the observations list, marked
   unfinished. The report is never skipped. A caller's bound, if lower, wins.
-- End with the count of findings and the slice's head sha.
+- Write the report to the file your brief names, through Bash and under a temp dir. End it
+  with the count of findings and the slice's head sha. With no file named, the report is your
+  last message.
+- Where the report is in a file, your last message is at most six lines: where the report is,
+  the head, how many blocks, and one line for each block or check not done. If you could not
+  finish, the first line of your last message is `stopped: <why>`, in a file or not.
