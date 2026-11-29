@@ -10,11 +10,12 @@ import (
 	"testing"
 )
 
-// TestAgentikR1_2_VendoredPinned (agentik-r1 §8.2, §7.3; packet P1): the nine
+// TestAgentikR1_2_VendoredPinned (agentik-r1 §8.2, §7.3; packet P1): the ten
 // files vendored from agentik-commons are the bytes scripts/vendored.sha256
-// pins, as `make hygiene` checks them: `shasum -a 256 -c` reads nine OK lines
+// pins, as `make hygiene` checks them: `shasum -a 256 -c` reads ten OK lines
 // (sy2-sync: commons' sync places scripts/readme-top too; it was six;
-// sy5-sync: and CONTRIBUTING.md and SECURITY.md at the root; it was seven).
+// sy5-sync: and CONTRIBUTING.md and SECURITY.md at the root; it was seven;
+// lc3-relay-lines: and scripts/shell-lines.json, which this repo took up; it was nine).
 func TestAgentikR1_2_VendoredPinned(t *testing.T) {
 	sum, err := exec.LookPath("shasum")
 	if err != nil {
@@ -33,13 +34,13 @@ func TestAgentikR1_2_VendoredPinned(t *testing.T) {
 	ok := 0
 	for _, name := range []string{"scripts/agentik", "scripts/hygiene", "scripts/recordlint", "scripts/readme-top",
 		"scripts/bounded", "scripts/plugin-version-check", "scripts/plugin-description-bytes", "CONTRIBUTING.md",
-		"SECURITY.md"} {
+		"SECURITY.md", "scripts/shell-lines.json"} {
 		if strings.Contains(string(out), name+": OK\n") {
 			ok++
 		}
 	}
-	if ok != 9 || strings.Count(string(out), "\n") != 9 {
-		t.Errorf("shasum -c read %d of 9 OK lines:\n%s", ok, out)
+	if ok != 10 || strings.Count(string(out), "\n") != 10 {
+		t.Errorf("shasum -c read %d of 10 OK lines:\n%s", ok, out)
 	}
 }
 
