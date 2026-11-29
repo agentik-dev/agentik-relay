@@ -349,20 +349,42 @@ func escapes(text string) int {
 	return strings.Count(text[len(strings.TrimRight(text, "\\\x00")):], "\\")
 }
 
-// comments is every comment f holds, some twice: the library's walk leaves
-// out some that a statement, a case item or an array's element has.
+// walk is the library's walk, but a statement, a case item and an array's
+// element come after their comments and without them. The library's leaves
+// some of those out, and for each it asks where the node ends or starts,
+// which can go down all that is in the node.
+func walk(node syntax.Node, visit func(syntax.Node) bool) {
+	syntax.Walk(node, func(node syntax.Node) bool {
+		var all []syntax.Comment
+		bare := node
+		switch x := node.(type) {
+		case *syntax.Stmt:
+			c := *x
+			all, c.Comments, bare = c.Comments, nil, &c
+		case *syntax.CaseItem:
+			c := *x
+			all, c.Comments, bare = c.Comments, nil, &c
+		case *syntax.ArrayElem:
+			c := *x
+			all, c.Comments, bare = c.Comments, nil, &c
+		}
+		if len(all) == 0 {
+			return visit(node)
+		}
+		for i := range all {
+			walk(&all[i], visit)
+		}
+		walk(bare, visit)
+		return false
+	})
+}
+
+// comments is every comment f holds.
 func comments(f *syntax.File) []syntax.Comment {
 	var all []syntax.Comment
-	syntax.Walk(f, func(node syntax.Node) bool {
-		switch x := node.(type) {
-		case *syntax.Comment:
+	walk(f, func(node syntax.Node) bool {
+		if x, ok := node.(*syntax.Comment); ok {
 			all = append(all, *x)
-		case *syntax.Stmt:
-			all = append(all, x.Comments...)
-		case *syntax.CaseItem:
-			all = append(all, x.Comments...)
-		case *syntax.ArrayElem:
-			all = append(all, x.Comments...)
 		}
 		return true
 	})
@@ -397,7 +419,7 @@ func dropped(f *syntax.File, held []syntax.Comment, src string, ends []int) bool
 	// one in another is not asked: the outer one's span holds it. within is,
 	// for each node the walk is in, whether one in it would be such.
 	var within []bool
-	syntax.Walk(f, func(node syntax.Node) bool {
+	walk(f, func(node syntax.Node) bool {
 		if node == nil {
 			within = within[:len(within)-1]
 			return true
