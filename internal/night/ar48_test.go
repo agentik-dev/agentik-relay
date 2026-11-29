@@ -50,12 +50,14 @@ func ar48FakeTop(t *testing.T, body string) string {
 	return bin
 }
 
-// ar48Env is the caller's environment without PATH and without any
-// BOUNDED_ name, then PATH as given and the names in env.
+// ar48Env is the caller's environment without PATH, without any BOUNDED_
+// name and without CLAUDE_SESSION_GATE_JOB (inside a gate job bounded skips
+// its load rule), then PATH as given and the names in env.
 func ar48Env(path string, env ...string) []string {
 	var out []string
 	for _, kv := range os.Environ() {
-		if !strings.HasPrefix(kv, "BOUNDED_") && !strings.HasPrefix(kv, "PATH=") {
+		if !strings.HasPrefix(kv, "BOUNDED_") && !strings.HasPrefix(kv, "PATH=") &&
+			!strings.HasPrefix(kv, "CLAUDE_SESSION_GATE_JOB=") {
 			out = append(out, kv)
 		}
 	}
