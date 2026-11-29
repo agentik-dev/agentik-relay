@@ -649,11 +649,16 @@ func TestLC4_10_AnswersKept(t *testing.T) {
 	}
 }
 
-// lc4Last is the last word of a tree, and counts the times its End is asked.
+// lc4Last is a word of a tree, and counts the times its Pos or End is asked.
 // The library's walk does not know its kind, and panics where it comes to it.
 type lc4Last struct {
 	*syntax.Word
 	asked *int
+}
+
+func (l lc4Last) Pos() syntax.Pos {
+	*l.asked++
+	return l.Word.Pos()
 }
 
 func (l lc4Last) End() syntax.Pos {
@@ -722,6 +727,56 @@ func TestLC4_11_AChainsEndOnce(t *testing.T) {
 		for _, lang := range []syntax.LangVariant{bash, zsh} {
 			if p := parse(line, lang); p.err == nil && p.may {
 				t.Errorf("%q, %v: the `#` in an expansion is taken for a comment", line, lang)
+			}
+		}
+	}
+}
+
+// TestLC4_12_CommentsAskNothing: `comments` and `dropped` do not ask where a
+// node starts or ends for each comment it has, as the library's walk does.
+func TestLC4_12_CommentsAskNothing(t *testing.T) {
+	for _, c := range []struct {
+		before, after string
+		dropped       int
+	}{
+		{"", "let 1", 1}, // once for the `let`
+		{"x=(\n", "[1]=a)", 0},
+	} {
+		for _, n := range []int{1, 30} {
+			line := c.before + strings.Repeat("#\n", n) + c.after + "\necho \"#\" \\\nx"
+			f, err := parseTree(line, syntax.LangBash)
+			if err != nil {
+				t.Fatalf("%q: %v", line, err)
+			}
+			asked := 0
+			syntax.Walk(f, func(node syntax.Node) bool {
+				switch x := node.(type) {
+				case *syntax.LetClause:
+					x.Exprs[0] = lc4Last{x.Exprs[0].(*syntax.Word), &asked}
+					return false
+				case *syntax.ArrayElem:
+					x.Index = lc4Last{x.Index.(*syntax.Word), &asked}
+					return false
+				}
+				return true
+			})
+			for _, w := range []struct {
+				name string
+				walk func()
+				want int
+			}{
+				{"comments", func() { comments(f) }, 0},
+				{"dropped", func() { dropped(f, nil, line, []int{strings.LastIndex(line, "\\")}) }, c.dropped},
+			} {
+				came := false
+				asked = 0
+				func() {
+					defer func() { came = recover() != nil }()
+					w.walk()
+				}()
+				if !came || asked != w.want {
+					t.Errorf("%q, %s: asked %d times, want %d (the walk came to the last word: %v)", line, w.name, asked, w.want, came)
+				}
 			}
 		}
 	}
