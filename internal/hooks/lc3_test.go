@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -167,10 +168,11 @@ func lc3Compare(f lc3File, known map[string]lc3Known, read func(string) [][]stri
 	return append(problems, gone...)
 }
 
-// lc3Placed is the placed file.
+// lc3Placed is the placed file, read through a copy (copyIn).
 func lc3Placed(t *testing.T) lc3File {
 	t.Helper()
-	data, err := os.ReadFile("../../scripts/shell-lines.json")
+	root := copyIn(t, "../..", "scripts/shell-lines.json")
+	data, err := os.ReadFile(filepath.Join(root, "scripts", "shell-lines.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
