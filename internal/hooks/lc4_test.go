@@ -648,3 +648,81 @@ func TestLC4_10_AnswersKept(t *testing.T) {
 		}
 	}
 }
+
+// lc4Last is the last word of a tree, and counts the times its End is asked.
+// The library's walk does not know its kind, and panics where it comes to it.
+type lc4Last struct {
+	*syntax.Word
+	asked *int
+}
+
+func (l lc4Last) End() syntax.Pos {
+	*l.asked++
+	return l.Word.End()
+}
+
+// TestLC4_11_AChainsEndOnce: of operators and indexes each in the one before,
+// `dropped` asks the End of the outermost alone, however many there are. It
+// asks one in a substitution or after an expansion, as no other holds it.
+func TestLC4_11_AChainsEndOnce(t *testing.T) {
+	const bash, zsh = syntax.LangBash, syntax.LangZsh
+	for _, c := range []struct {
+		before, open, last, shut, after string
+		lang                            syntax.LangVariant
+		want                            int
+	}{
+		{"echo $((", "~", "1", "", "))", bash, 1},
+		{"echo $((", "- ", "1", "", "))", zsh, 1},
+		{"((", "!", "1", "", "))", bash, 1},
+		{"echo $((2 + (", "~", "1", "", ")))", bash, 1},
+		{"echo $((", "a[", "1", "]", "))", bash, 1},
+		{"echo $((", "~a[2+", "1", "]", "))", bash, 1},
+		{"echo $((", "a[b=", "1", "]", "))", bash, 1},
+		{"echo ", "$a[", "1", "]", "", zsh, 1},
+		{"let ", "~", "1", "", "", bash, 2}, // once for the `let`
+	} {
+		for _, n := range []int{2, 40} {
+			line := c.before + strings.Repeat(c.open, n) + c.last + strings.Repeat(c.shut, n) + c.after + "\necho \"#\" \\\nx"
+			f, err := parseTree(line, c.lang)
+			if err != nil {
+				t.Fatalf("%q: %v", line, err)
+			}
+			var last *syntax.ArithmExpr
+			syntax.Walk(f, func(node syntax.Node) bool {
+				switch x := node.(type) {
+				case *syntax.UnaryArithm:
+					last = &x.X
+				case *syntax.BinaryArithm:
+					last = &x.Y
+				case *syntax.ParamExp:
+					last = &x.Index
+				}
+				return true
+			})
+			asked, came := 0, false
+			*last = lc4Last{(*last).(*syntax.Word), &asked}
+			func() {
+				defer func() { came = recover() != nil }()
+				dropped(f, nil, line, []int{strings.LastIndex(line, "\\")})
+			}()
+			if !came || asked != c.want {
+				t.Errorf("%q: the last word's End is asked %d times, want %d (the walk came to it: %v)", line, asked, c.want, came)
+			}
+		}
+	}
+	for _, line := range []string{
+		"echo $x ${#a} \\\nb",
+		"echo $((~1)) ${#a} \\\nb",
+		"echo ${x:-$(echo ${#a} \\\nb)}",
+		"echo ${x:-`echo ${#a} \\\nb`}",
+		"echo ${x:-$(echo a)${#a}} \\\nb",
+		"echo $((~$(echo ${#a} \\\nb)))",
+		"echo ${x:-<(echo ${#a} \\\nb)}",
+	} {
+		for _, lang := range []syntax.LangVariant{bash, zsh} {
+			if p := parse(line, lang); p.err == nil && p.may {
+				t.Errorf("%q, %v: the `#` in an expansion is taken for a comment", line, lang)
+			}
+		}
+	}
+}
