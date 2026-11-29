@@ -10,9 +10,9 @@ import (
 )
 
 // pw1Types are the spellings of the type helper-write judges, pw1Others the
-// ones it does not.
+// ones it does not. The plugin once had the state root's old name.
 var (
-	pw1Types  = []string{"relay:adversary", "agent-relay:adversary", "adversary"}
+	pw1Types  = []string{"relay:adversary", stateNames[1] + ":adversary", "adversary"}
 	pw1Others = []string{"builder", "relay:builder", "adversary-x", "x-adversary", "adversary:x", "Adversary", "adversary ", ""}
 )
 
@@ -232,6 +232,7 @@ func TestPW1_3_TheRestDenied(t *testing.T) {
 			{"a folder that is a file", d + "/old/new"},
 			{"a .. past a file", d + "/old/../new"},
 			{"a name too long", d + "/" + strings.Repeat("n", 300)},
+			{"a .. past a name too long", d + "/" + strings.Repeat("n", 300) + "/../new"},
 			{"a name with a NUL", d + "/n\x00"},
 			{"/tmpx", "/tmpx/f"},
 			{"/tmp itself", "/tmp"},
@@ -384,12 +385,12 @@ func TestPW1_6_OrderAndPanic(t *testing.T) {
 	kv := map[string]string{"HOME": base + "/home", "TMPDIR": base + "/t", "XDG_STATE_HOME": base + "/t/state"}
 	row := pw1In(pw1Env(kv))
 	for p, want := range map[string]string{
-		base + "/t/.git/config":              "git-dir",
-		base + "/home/.git/config":           "git-dir",
-		base + "/t/.claude/settings.json":    "claude-config",
-		base + "/home/.claude/settings.json": "claude-config",
-		base + "/t/state/agent-relay/x":      "state-root",
-		"~/.git/config":                      "git-dir",
+		base + "/t/.git/config":                   "git-dir",
+		base + "/home/.git/config":                "git-dir",
+		base + "/t/.claude/settings.json":         "claude-config",
+		base + "/home/.claude/settings.json":      "claude-config",
+		base + "/t/state/" + stateNames[1] + "/x": "state-root",
+		"~/.git/config":                           "git-dir",
 	} {
 		if got := pw1Write(t, row, p); got != want {
 			t.Errorf("in a row, %q = %q, want %q", p, got, want)
