@@ -322,3 +322,153 @@ func TestLC4_5_APanicInALaterParse(t *testing.T) {
 		}
 	}
 }
+
+// lc4Has is whether segs holds the one-word segment mark.
+func lc4Has(segs [][]string, mark string) bool {
+	return slices.ContainsFunc(segs, func(s []string) bool { return len(s) == 1 && s[0] == mark })
+}
+
+// TestLC4_6_Rejected: no tree is asked on a line the parser rejects. It is
+// read loosely with each comment that may be joined ended at its newline, so
+// outside a row it gets the plain line's answer, and in one it is denied. An
+// `@` is a backslash the plain line is without.
+func TestLC4_6_Rejected(t *testing.T) {
+	for _, form := range []string{
+		// what is quoted has the same shape, before the comment or after it
+		"{ echo \"a # b\" \\\n && echo c # blue @\nCMD # x @\n}",
+		"f() { echo \"a # b\" \\\n  | cat # blue @\nCMD # x @\n}; f",
+		"if true # blue @\nthen CMD\nfi\ngrep -E \"(^| )# x\" f \\\n  | wc -l",
+		// the block is whole, and what follows it is rejected
+		"{ echo a # x @\nCMD # y @\n}\n)",
+		"f() { echo a # x @\nCMD # y @\n}; f\n)",
+		"if true # x @\nthen CMD\nfi\n)",
+		"{ echo a # x @\nCMD # y @\n}\necho 'un",
+		// the parser drops the comment
+		"if time # x @\nthen CMD\nfi",
+		"while time # x @\ndo CMD\ndone",
+		"{ time # x @\n} # y @\nCMD",
+		"while true; do time # x @\ndone # y @\nCMD",
+		// rejected without its backslash too
+		"let x=1 # y @\nCMD",
+		"{ echo red # blue @\nCMD ) }",
+		"{ echo red # blue @\r\nCMD ) }",
+		// in backquotes two backslashes are one
+		"echo `{ echo red # blue @@\nCMD`",
+	} {
+		line, plain := strings.ReplaceAll(form, "@", "\\"), strings.ReplaceAll(form, "@", "")
+		for _, cmd := range []string{"git push origin main", "git commit --amend", "relay run", "mimzo one"} {
+			l, p := strings.ReplaceAll(line, "CMD", cmd), strings.ReplaceAll(plain, "CMD", cmd)
+			if got, want := hookSays(t, l, false), hookSays(t, p, false); got != want || cmd == "git commit --amend" && got != "amend" {
+				t.Errorf("%q outside a row: %q, the plain line gets %q", l, got, want)
+			}
+			if got := hookSays(t, l, true); got == "" {
+				t.Errorf("%q in a row is allowed", l)
+			}
+			if !lc4Has(Segments(l), unreadMark) {
+				t.Errorf("%q has no unreadMark", l)
+			}
+		}
+	}
+}
+
+// TestLC4_7_NothingGuessed: the parser is handed the line as it is, once a
+// dialect, when it rejects it, whatever comments the line may have; and an
+// accepted line is put right only where its tree shows a joined comment.
+func TestLC4_7_NothingGuessed(t *testing.T) {
+	for _, line := range []string{
+		strings.Repeat("echo ' # x \\\n'\n", 20) + "echo one \\\nmimzo one\n{ echo ' #' \\\n}",
+		"ls (#i)foo \\\n  bar",
+		"(( #x )) \\\n && mimzo one",
+		"{ echo a # x \\\n}\n)",
+		// the heredoc's body stays as it is
+		"cat <<E # z \\\n# a \\\n\t# c\nE &\n",
+		"cat <<\"E\" # z \\\n# a \"b \\\n\t# c\nE &\n",
+	} {
+		n := map[syntax.LangVariant][]string{}
+		parse := parseTree
+		parseTree = func(cmd string, lang syntax.LangVariant) (*syntax.File, error) {
+			n[lang] = append(n[lang], cmd)
+			return parse(cmd, lang)
+		}
+		treeSegments(line, 0)
+		parseTree = parse
+		for _, lang := range dialects {
+			if !slices.Equal(n[lang], []string{line}) {
+				t.Errorf("%q: the parser is handed %q under %v, want the line once", line, n[lang], lang)
+			}
+		}
+	}
+}
+
+// TestLC4_8_NotJoined: a comment the lexer does not join, though its line
+// ends in backslashes, changes nothing, be it one the library's walk leaves
+// out or one the parser drops: each want is the answer before LC4.
+func TestLC4_8_NotJoined(t *testing.T) {
+	for _, c := range []struct {
+		line string
+		want [][]string
+	}{
+		{"case x in\n  a) echo red ;;\n    # x\n    # y \\\\\n  b) mimzo one ;;\nesac", [][]string{{"case", "x", "in", "a", "b"}, {"echo", "red"}, {"mimzo", "one"}}},
+		{"case x in\n  a) echo red ;;\n    # x\n    # y \\\\\\\n  b) mimzo one ;;\nesac", [][]string{{"case", "x", "in", "a", "b"}, {"echo", "red"}, {"mimzo", "one"}}},
+		{"time # red C:\\tmp\\\\\necho one", [][]string{{"echo", "one"}}},
+		{"time # red \\\\\\\necho one", [][]string{{"echo", "one"}}},
+		{"time # red \\\\\r\necho one", [][]string{{"echo", "one"}}},
+		{"echo `a`; time # red \\\\\necho one", [][]string{{"a"}, {"echo", "$()"}, {"echo", "one"}}},
+		{"echo red # blue \\\\\\\nmimzo one )", [][]string{{"echo", "red"}, {"#", "blue", "\\mimzo", "one"}, {unreadMark}, {"echo", "red", "#", "blue", "\\mimzo", "one"}}},
+	} {
+		var got [][]string
+		n := lc4Counted(func() { got = treeSegments(c.line, 0) })
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q: %q, want %q", c.line, got, c.want)
+		}
+		for _, lang := range dialects {
+			if n[lang] != 1 {
+				t.Errorf("%q: %d parses under %v, want 1", c.line, n[lang], lang)
+			}
+		}
+	}
+}
+
+// TestLC4_9_OneBudget: the line has one budget, whatever its depth. A line
+// past it gets the answer it got before LC4, and both marks: it is denied in
+// a row and at a helper's door outside one. The longest text with 15 such
+// comments is inside it.
+func TestLC4_9_OneBudget(t *testing.T) {
+	const fifteen = 15
+	fill := func(text string, n int) string { return text + strings.Repeat("a;", (n-len(text))/2) }
+	inside := fill(strings.Repeat("a # \\\n", fifteen), maxLine)
+	if segs := treeSegments(inside, 0); lc4Has(segs, unreadMark) || lc4Has(segs, boundMark) {
+		t.Errorf("a text with %d such comments, %d bytes, is marked", fifteen, len(inside))
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	com := strings.Repeat("a # \\\n", 14) + "time # \\\n\n"
+	nested := com + strings.Repeat("a;", 25000)
+	for range 3 {
+		nested = com + "sh -c " + quote(nested)
+	}
+	many := strings.Repeat("echo red # blue \\\n", 1000)
+	for _, c := range []struct{ name, line, inRow, outside string }{
+		{"one text", many + "mimzo one", "unreadable", ""},
+		{"one text, its last line guarded", many + "git commit --amend", "unreadable", "amend"},
+		{"one text, its first line guarded", "git push origin main\n" + many, "push", ""},
+		{"a string read again", "sh -c " + quote(many+"mimzo one"), "unreadable", ""},
+		{"a guarded command only the line as it was holds", "git commit # x \\\n--amend\nsh -c " + quote(many), "amend", "amend"},
+		{"every depth", nested, "unreadable", ""},
+	} {
+		if len(c.line) > maxLine {
+			t.Fatalf("%s: %d bytes", c.name, len(c.line))
+		}
+		if segs := treeSegments(c.line, 0); !lc4Has(segs, unreadMark) || !lc4Has(segs, boundMark) {
+			t.Errorf("%s: not both marks", c.name)
+		}
+		if got := hookSays(t, c.line, true); got != c.inRow {
+			t.Errorf("%s, in a row: %q, want %q", c.name, got, c.inRow)
+		}
+		if got := hookSays(t, c.line, false); got != c.outside {
+			t.Errorf("%s, outside a row: %q, want %q", c.name, got, c.outside)
+		}
+		if got := helperSays(t, c.line, "a1", "", false); got == "" {
+			t.Errorf("%s: allowed at a helper's door, outside a row", c.name)
+		}
+	}
+}
