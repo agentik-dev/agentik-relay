@@ -179,10 +179,12 @@ func readTree(cmd string, depth int, lang syntax.LangVariant) (segs [][]string, 
 // always a comment, since all before it was read right; a later one is one
 // only once the text parses with the first put right.
 //
-// A rejected text's tree does not hold the statement that was rejected, and
-// a join can be what got it rejected (`{ a # b \` before a `}` line). So
-// when that tree shows no such comment, every later line end that may be one
-// gets its space at once. That guess counts only if the text is then parsed to
+// A rejected text's tree holds neither the statement that was rejected nor
+// a comment that statement would have been given. So what is asked is the
+// tree of the text up to there, which holds that comment. And a join can be
+// what got the text rejected (`{ a # b \` before a `}` line): when neither
+// tree shows one, every later line end that may be one gets its space at
+// once. That guess counts only if the text is then parsed to
 // its end and the tree bears each space out; the first one it does not gets
 // its backslash back, and the text is parsed again. What a comment is
 // depends only on what is before it, so a text whose every space ends a
@@ -210,7 +212,17 @@ func parseLine(cmd string, lang syntax.LangVariant) (f *syntax.File, src string,
 			was()
 			return f, src, cut, false, err
 		}
-		i, found := misread(f, src, ends, spaced, guess)
+		held := f
+		if err != nil && n < maxParses {
+			to := len(src) - len(unparsed(src, f))
+			if slices.ContainsFunc(ends, func(end int) bool { return end < to && src[end] != ' ' && opens(src, end) }) {
+				if up, upErr := parseTree(src[:to], lang); upErr == nil {
+					held = up
+				}
+				n++
+			}
+		}
+		i, found := misread(held, src, ends, spaced, guess)
 		switch {
 		case found:
 			spaced[i] = !spaced[i]

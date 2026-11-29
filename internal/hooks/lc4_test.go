@@ -108,6 +108,7 @@ func TestLC4_2_AsWithoutTheBackslash(t *testing.T) {
 		"while true # blue @\ndo # green @\nmimzo one # pink @\ndone",
 		"for x in a b # blue @\ndo mimzo one # green @\ndone",
 		"case x # blue @\nin # green @\na) # pink @\nmimzo one # grey @\n;; # red @\n# one @\n# two @\nb) quorble two;;\nesac",
+		"case x in\na) echo red ;; # blue @\n# green @\n  # pink @\nb) mimzo one;;\nesac",
 		"x=( # blue @\na # green @\n# pink @\nb # grey @\n) # red @\nmimzo one",
 		"[[ a == b && # blue @\nc ]] # green @\nmimzo one",
 		"[[ a # blue @\n== b ]]; mimzo one",
@@ -118,10 +119,19 @@ func TestLC4_2_AsWithoutTheBackslash(t *testing.T) {
 		"{ echo \" # red \\\n\" 'x # y \\\n' # blue @\nmimzo one # green @\n}",
 		"echo red # 'blue @\nmimzo one # don't @\nquorble two",
 		"echo red # blue \\\\\nmimzo one # green @\nquorble two",
+		"echo red # blue @\n{ echo \" # red \\\n\" && echo \"a #\" \\\n  b # green @\n}\nmimzo one",
+		"echo \"a #\" \\\n  && echo b # blue @\nzanby three\n{ echo red # green @\n}\nmimzo one",
 		"cat <<E # blue @\n# text \\\nmore\nE\nmimzo one",
 		"cat <<'E' && # blue @\n# text \\\nE\nmimzo one",
 		// in a substitution, unread with the backslash and without it
 		"echo $(echo red # blue @\nmimzo one)",
+		// rejected with the backslash and without it, after the comment
+		"echo red # blue @\nmimzo one\n{ quorble 'two",
+		"echo red # blue @\nmimzo one\nquorble two )",
+		"echo red # blue @\nmimzo one\nzanby three\n{ quorble 'two",
+		"echo red # blue @\nmimzo one\nzanby three\nquorble two )",
+		"echo red # it's @\nthen\nmimzo 'one'",
+		"echo red # 'blue @\nmimzo one\nzanby three\nquorble `two # don't \\\n)",
 		"echo \"$(echo red # blue @\n)\" # green @\nmimzo one",
 		"echo `echo red # blue @\nmimzo one`",
 		"echo ${x:-$(echo red # 'blue @\nmimzo one)} # don't @\nquorble two",
@@ -185,6 +195,7 @@ func TestLC4_3_Unread(t *testing.T) {
 		{"rejected", "echo red # blue \\\n", " )"},
 		{"rejected, in a block", "{ echo red # blue \\\n", " ) }"},
 		{"a comment the parser drops", "time # blue \\\n\n", ""},
+		{"a comment the parser drops, in a substitution", "echo ${x:-$(time # blue \\\n\n)}\n", ""},
 		{"a comment the parser drops, in a block", "{ echo red # blue \\\ntime # green \\\n\n", "\n}"},
 	} {
 		line := c.before + "mimzo one" + c.after
@@ -207,7 +218,9 @@ func TestLC4_3_Unread(t *testing.T) {
 }
 
 // TestLC4_4_NotAComment: what is no such comment reads as it did before LC4
-// (each want is that reader's answer), with one parse a dialect.
+// (each want is that reader's answer), with one parse a dialect. The last lines are ones the parser rejects that
+// have what may be such a comment (it is in quotes): they take a second
+// parse, which finds that it is not, and read as they did.
 func TestLC4_4_NotAComment(t *testing.T) {
 	for _, c := range []struct {
 		line string
@@ -248,15 +261,22 @@ func TestLC4_4_NotAComment(t *testing.T) {
 		{"echo red \\\n  mimzo one )", [][]string{{"echo", "red", "mimzo", "one"}, {unreadMark}}},
 		{"echo a#b \\\n  mimzo one )", [][]string{{"echo", "a#b", "mimzo", "one"}, {unreadMark}}},
 		{"echo red # blue\nmimzo one )", [][]string{{"echo", "red"}, {"#", "blue"}, {"mimzo", "one"}, {unreadMark}, {"echo", "red", "#", "blue"}, {"mimzo", "one"}}},
+		// two parses
+		{"echo \" # red \\\n\" )", [][]string{{"echo", " # red \\\n"}, {"echo", "", "#", "red", ""}, {unreadMark}}},
+		{"echo red \" # blue \\\n && mimzo one\" )", [][]string{{"echo", "red", " # blue \\\n && mimzo one"}, {"echo", "red", "", "#", "blue"}, {"mimzo", "one"}, {unreadMark}}},
 	} {
+		parses := 1
+		if strings.Contains(c.line, "\" # ") {
+			parses = 2
+		}
 		var got [][]string
 		n := lc4Counted(func() { got = treeSegments(c.line, 0) })
 		if !reflect.DeepEqual(got, c.want) {
 			t.Errorf("%q: %q, want %q", c.line, got, c.want)
 		}
 		for _, lang := range dialects {
-			if n[lang] != 1 {
-				t.Errorf("%q: %d parses under %v, want 1", c.line, n[lang], lang)
+			if n[lang] != parses {
+				t.Errorf("%q: %d parses under %v, want %d", c.line, n[lang], lang, parses)
 			}
 		}
 	}
