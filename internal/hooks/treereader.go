@@ -5,7 +5,8 @@ package hooks
 // one simple command as its words, a backgrounded line's segments carry
 // bgMark first, and a line the reader cannot read whole carries the one-word
 // segment unreadMark, with boundMark after it when the reader gave up on the
-// line: at the depth bound, or on a panic it recovered.
+// line: at the depth bound, at the end of its budget (maxMore), or on a panic
+// it recovered.
 
 import (
 	"path/filepath"
@@ -119,7 +120,7 @@ func (r *lineReader) segments(cmd string, depth int) [][]string {
 		readings [][][]string
 		out      [][]string
 		unread   bool
-		bound    bool     // a reading gave up: the depth bound, or a panic
+		bound    bool     // a dialect's reading gave up: the depth bound, or a panic
 		parsed   bool     // a dialect parsed the line to its end
 		rest     string   // the longest tail a dialect left unparsed
 		whole    []string // the line as each dialect's reading has it
