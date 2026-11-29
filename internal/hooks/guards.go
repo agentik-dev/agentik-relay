@@ -1375,8 +1375,8 @@ func probePath(path string, env func(string) string) bool {
 
 // tempRoot is dir's real path, and whether it counts as a temp root: both it
 // and home are absolute and exist, and its real path is not /, not the home
-// and no folder that holds the home. Each is compared as a file, not by its
-// name, so a name in another case is the same folder.
+// and no folder that holds the home, by its real path or by its name in the
+// data volume.
 func tempRoot(dir, home string) (string, bool) {
 	if !filepath.IsAbs(dir) || !filepath.IsAbs(home) {
 		return "", false
@@ -1389,19 +1389,43 @@ func tempRoot(dir, home string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	up, err := filepath.EvalSymlinks(home)
+	real, err := filepath.EvalSymlinks(home)
+	if err != nil || atOrAbove(at, real) {
+		return "", false
+	}
+	info, err := os.Stat(real)
 	if err != nil {
 		return "", false
 	}
-	for { // the home and each folder that holds it, / the last
-		info, err := os.Stat(up)
+	inData := filepath.Join(dataVolume, real)
+	there, err := os.Stat(inData)
+	if errors.Is(err, fs.ErrNotExist) {
+		return root, true
+	}
+	if err != nil || os.SameFile(info, there) && atOrAbove(at, inData) {
+		return "", false
+	}
+	return root, true
+}
+
+// dataVolume is where macOS mounts the volume the home is on. Firmlinks join
+// its folders to /'s: EvalSymlinks does not see one, so the walk up from the
+// home's real path never meets this folder or the one that holds it.
+const dataVolume = "/System/Volumes/Data"
+
+// atOrAbove is whether at is the folder at path or one above it, / the
+// last, and true where one cannot be read. Each is compared as a file, not
+// by its name, so a name in another case is the same folder.
+func atOrAbove(at fs.FileInfo, path string) bool {
+	for {
+		info, err := os.Stat(path)
 		if err != nil || os.SameFile(at, info) {
-			return "", false
+			return true
 		}
-		if up == filepath.Dir(up) {
-			return root, true
+		if path == filepath.Dir(path) {
+			return false
 		}
-		up = filepath.Dir(up)
+		path = filepath.Dir(path)
 	}
 }
 
