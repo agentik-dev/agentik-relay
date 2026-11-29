@@ -533,6 +533,25 @@ func TestLC4_9_OneBudget(t *testing.T) {
 			t.Errorf("a walk past the budget: %.200q, mark %q, want %q and boundMark", segs, mark, want)
 		}
 	}
+	line := "echo $(echo " + strings.Repeat("${x:-", 1200) + strings.Repeat("}", 1200) + ")"
+	f, err := parseTree(line, syntax.LangBash)
+	w := &walker{r: lc4Reader(), src: line}
+	if w.check(f); err != nil || w.r.left == maxMore {
+		t.Errorf("the check's own walk takes nothing (%v)", err)
+	}
+	// with the budget ended in the corrections no word is read, and with none
+	// left for a text it is not parsed
+	for left, parses := range map[int]int{30: 1, 10: 0} {
+		n := lc4Counted(func() {
+			r := &lineReader{first: map[source]parsed{}, second: true, left: left}
+			if segs, mark, _, _, ok := r.readTree("echo red # blue \\\nmimzo one", 0, syntax.LangBash); len(segs) > 0 || mark != boundMark || ok {
+				t.Errorf("with %d left: %q, mark %q, ok %v, want nothing read and boundMark", left, segs, mark, ok)
+			}
+		})
+		if n[syntax.LangBash] != parses {
+			t.Errorf("with %d left: %d parses, want %d", left, n[syntax.LangBash], parses)
+		}
+	}
 	if segs := (&lineReader{second: true, left: -1}).segments("mimzo one", 0); segs != nil {
 		t.Errorf("with no budget left a text reads %q", segs)
 	}
@@ -573,8 +592,9 @@ func TestLC4_9_OneBudget(t *testing.T) {
 			t.Fatalf("%s: %d bytes", c.name, len(c.line))
 		}
 		lc4Opens(t, c.line)
-		if segs := treeSegments(c.line, 0); !lc4Has(segs, unreadMark) || !lc4Has(segs, boundMark) {
-			t.Errorf("%s: not both marks", c.name)
+		first, got := (&lineReader{first: map[source]parsed{}}).segments(c.line, 0), treeSegments(c.line, 0)
+		if at := len(first); len(got) < at+2 || !reflect.DeepEqual(got[at:at+2], [][]string{{unreadMark}, {boundMark}}) {
+			t.Errorf("%s: both marks do not follow the first reading", c.name)
 		}
 		if got := hookSays(t, c.line, true); got != c.inRow {
 			t.Errorf("%s, in a row: %q, want %q", c.name, got, c.inRow)

@@ -208,7 +208,6 @@ func looseNest(text string) int {
 // tree shows, once more with each line that may end so ended at its newline.
 func (r *lineReader) readTree(cmd string, depth int, lang syntax.LangVariant) (segs [][]string, mark string, texts []string, tail string, ok bool) {
 	w := &walker{r: r, src: cmd, depth: depth}
-	texts = []string{cmd}
 	defer func() {
 		if recover() != nil {
 			segs, mark, tail, ok = w.marked(), boundMark, cmd, false
