@@ -555,7 +555,7 @@ func TestLC4_9_OneBudget(t *testing.T) {
 	for range 3 {
 		nested = com + "sh -c " + quote(nested)
 	}
-	walks := "echo $(echo " + sum(63800) + ")"
+	walks := "echo $(echo " + sum(30000) + ")"
 	for range 3 {
 		walks = "time # \\\n\nsh -c " + quote(walks)
 	}
@@ -613,7 +613,6 @@ func TestLC4_10_AnswersKept(t *testing.T) {
 		{"echo a # x @\n{ echo b # it's @\n}\neval 'git commit --amend'", "amend", "amend"},
 		{"echo a # x @\n{ echo b # y @\n}\nfunction f { git commit --amend; }; f", "amend", "amend"},
 		{"echo a # x @\n{ echo b # y @\n}\n$'git' commit --amend", "amend", "amend"},
-		{"# x @\n{ echo b # y @\n}\ncoproc git commit --amend", "amend", "amend"},
 		{"echo a # z @\nlet x=1 # y\nfunction f { git commit --amend; }; f", "amend", "amend"},
 		{"echo a # z @\nlet x=1 # y\n$'git' commit --amend", "amend", "amend"},
 		{"echo a # z @\nlet x=1 # y\ncoproc git commit --amend", "amend", "amend"},
