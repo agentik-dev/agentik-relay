@@ -150,6 +150,13 @@ func TestLC4_2_AsWithoutTheBackslash(t *testing.T) {
 			t.Errorf("%q: %s, want %s", line, got, want)
 		}
 	}
+	// in backquotes two backslashes are one
+	for _, lang := range dialects {
+		got, _, _, _, _ := lc4Reader().readTree("echo `echo red # blue \\\\\nmimzo one`", 0, lang)
+		if want := [][]string{{"echo", "red"}, {"mimzo", "one"}, {"echo", "$()"}}; !reflect.DeepEqual(got, want) {
+			t.Errorf("in backquotes, %v: %q, want %q", lang, got, want)
+		}
+	}
 	// the comparison can fail
 	if lc4Same("mimzo one", "mimzo two") == "" {
 		t.Error("two different lines read the same")
@@ -175,6 +182,7 @@ func TestLC4_3_Unread(t *testing.T) {
 		{"rejected, in a block", "{ echo red # blue \\\n", " ) }"},
 		{"a comment the parser drops", "time # blue \\\n\n", ""},
 		{"a comment the parser drops, in a substitution", "echo ${x:-$(time # blue \\\n\n)}\n", ""},
+		{"a comment the parser drops, in backquotes", "echo `time # blue \\\\\n\n`\n", ""},
 		{"a comment the parser drops, in a block", "{ echo red # blue \\\ntime # green \\\n\n", "\n}"},
 	} {
 		line := c.before + "mimzo one" + c.after
@@ -308,7 +316,11 @@ func lc4Has(segs [][]string, mark string) bool {
 // outside a row it gets the plain line's answer, and in one it is denied. An
 // `@` is a backslash the plain line is without.
 func TestLC4_6_Rejected(t *testing.T) {
-	for _, form := range []string{
+	var starts []string // each thing a comment could start after
+	for _, c := range "\n \t\r;&|()<>`\x00" {
+		starts = append(starts, "{ echo red"+string(c)+"#blue @\nCMD ) }")
+	}
+	for _, form := range append(starts,
 		// what is quoted has the same shape, before the comment or after it
 		"{ echo \"a # b\" \\\n && echo c # blue @\nCMD # x @\n}",
 		"f() { echo \"a # b\" \\\n  | cat # blue @\nCMD # x @\n}; f",
@@ -353,7 +365,7 @@ func TestLC4_6_Rejected(t *testing.T) {
 		// left to join the lines: put right, the second line is rejected
 		"echo `echo red # blue @@\nthen CMD`",
 		"echo `{ echo red # blue @@\nCMD`",
-	} {
+	) {
 		line, plain := strings.ReplaceAll(form, "@", "\\"), strings.ReplaceAll(form, "@", "")
 		for _, cmd := range []string{"git push origin main", "git commit --amend", "relay run", "mimzo one"} {
 			l, p := strings.ReplaceAll(line, "CMD", cmd), strings.ReplaceAll(plain, "CMD", cmd)
@@ -424,6 +436,7 @@ func TestLC4_8_NotJoined(t *testing.T) {
 		{"time # red \\\\\\\necho one", [][]string{{"echo", "one"}}},
 		{"time # red \\\\\r\necho one", [][]string{{"echo", "one"}}},
 		{"echo `a`; time # red \\\\\necho one", [][]string{{"a"}, {"echo", "$()"}, {"echo", "one"}}},
+		{"echo `time # red` \\\n  mimzo one", [][]string{{"echo", "$()", "mimzo", "one"}}},
 		{"echo red # blue \\\\\\\nmimzo one )", [][]string{{"echo", "red"}, {"#", "blue", "\\mimzo", "one"}, {unreadMark}, {"echo", "red", "#", "blue", "\\mimzo", "one"}}},
 	} {
 		var got [][]string
@@ -444,6 +457,24 @@ func TestLC4_8_NotJoined(t *testing.T) {
 // a row and at a helper's door outside one. The longest text with 15 such
 // comments is inside it.
 func TestLC4_9_OneBudget(t *testing.T) {
+	// each text handed to the parser, or to the loose reading, takes its bytes
+	for _, c := range []struct {
+		line  string
+		times int
+	}{
+		{"echo red # blue \\\nmimzo one", 4}, // two parses a dialect
+		{"time # blue \\\n\nmimzo one", 4},   // one, and two loose readings
+		{"{ echo red # blue \\\nmimzo )", 4}, // the same, and the tail is the line
+	} {
+		r := lc4Reader()
+		r.segments(c.line, 0)
+		if took := maxMore - r.left; took != c.times*len(c.line) {
+			t.Errorf("%q takes %d of the budget, want %d times its %d bytes", c.line, took, c.times, len(c.line))
+		}
+	}
+	if segs := (&lineReader{second: true, left: -1}).segments("mimzo one", 0); segs != nil {
+		t.Errorf("with no budget left a text reads %q", segs)
+	}
 	const fifteen = 15
 	fill := func(text string, n int) string { return text + strings.Repeat("a;", (n-len(text))/2) }
 	inside := fill(strings.Repeat("a # \\\n", fifteen), maxLine)
