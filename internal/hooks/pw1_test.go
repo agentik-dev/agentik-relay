@@ -252,8 +252,12 @@ func TestPW1_3_TheRestDenied(t *testing.T) {
 		if got := pw1Says(t, pw1Env(r.env), "Write", map[string]any{"content": "x"}, "a1b2c3d4", "relay:adversary"); got != "helper-write" {
 			t.Errorf("%s, a missing path = %q, want helper-write", r.name, got)
 		}
-		if got := pw1Says(t, pw1Env(r.env), "Write", map[string]any{"file_path": []string{d + "/new"}}, "a1b2c3d4", "relay:adversary"); got != "helper-write" {
-			t.Errorf("%s, a path that is no string = %q, want helper-write", r.name, got)
+		for tool, field := range map[string]string{
+			"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path",
+		} {
+			if got := pw1Says(t, pw1Env(r.env), tool, map[string]any{field: []string{d + "/new"}}, "a1b2c3d4", "relay:adversary"); got != "helper-write" {
+				t.Errorf("%s, %s, a path that is no string = %q, want helper-write", r.name, tool, got)
+			}
 		}
 	}
 	tmpdir := roots[1]
@@ -306,6 +310,18 @@ func TestPW1_4_RootsThatDoNotCount(t *testing.T) {
 	}
 	if _, err := os.Stat(base + "/HOME"); err == nil { // a file system that folds case
 		rows = append(rows, row{"the home in another case", home, base + "/HOME", base + "/HOME/new", "helper-write"})
+	}
+	// macOS's data volume holds the home under its own name, which no link
+	// leads to. The path is in the made-up home, and nothing is written there.
+	const data = "/System/Volumes/Data"
+	at, err := os.Stat(home)
+	pw1Must(t, err)
+	if there, err := os.Stat(data + home); err != nil || !os.SameFile(at, there) {
+		t.Logf("the rows of %s are skipped: it has no such name of the home (%v)", data, err)
+	} else {
+		for _, dir := range []string{data, filepath.Dir(data)} {
+			rows = append(rows, row{dir, home, dir, data + home + "/new", "helper-write"})
+		}
 	}
 	for _, r := range rows {
 		env := pw1Env(map[string]string{"HOME": r.home, "TMPDIR": r.tmpdir})
