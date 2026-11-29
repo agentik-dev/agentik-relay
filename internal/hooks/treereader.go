@@ -393,15 +393,31 @@ func dropped(f *syntax.File, held []syntax.Comment, src string, ends []int) bool
 		}
 		return from, to
 	}
+	// An expansion's or an operator's End can go down all that is in it, so
+	// one in another is not asked: the outer one's span holds it. within is,
+	// for each node the walk is in, whether one in it would be such.
+	var within []bool
 	syntax.Walk(f, func(node syntax.Node) bool {
+		if node == nil {
+			within = within[:len(within)-1]
+			return true
+		}
+		in := len(within) > 0 && within[len(within)-1]
 		// an outer node comes before the nodes in it, so the innermost says
 		switch x := node.(type) {
-		case *syntax.Lit, *syntax.SglQuoted, *syntax.ParamExp, *syntax.ArithmExp,
-			*syntax.ArithmCmd, *syntax.LetClause, *syntax.UnaryArithm, *syntax.ExtGlob:
+		case *syntax.Lit, *syntax.SglQuoted, *syntax.ArithmExp, *syntax.ArithmCmd,
+			*syntax.LetClause, *syntax.ExtGlob:
 			set(x, true)
+		case *syntax.ParamExp, *syntax.UnaryArithm:
+			if !in {
+				set(x, true)
+			}
+			in = true
 		case *syntax.ProcSubst:
 			set(x, false)
+			in = false
 		case *syntax.CmdSubst:
+			in = false
 			from, to := set(x, false)
 			for k := from; x.Backquotes && k < to; k++ {
 				if ends[k] < int(x.End().Offset()) {
@@ -411,6 +427,7 @@ func dropped(f *syntax.File, held []syntax.Comment, src string, ends []int) bool
 				}
 			}
 		}
+		within = append(within, in)
 		return true
 	})
 	for k := range held {
