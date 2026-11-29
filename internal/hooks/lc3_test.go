@@ -38,8 +38,6 @@ type lc3Known struct {
 
 // lc3Differs is every known difference, by the line's id in the file.
 var lc3Differs = map[string]lc3Known{
-	"comment-backslash": {missed: [][]string{{"mimzo", "one"}},
-		why: "the parser ends a comment at a backslash and its newline, as one that joins two lines, so the next line is read as more of echo's words"},
 	"redirect-before": {missed: [][]string{{"mimzo", "one"}},
 		why: "stmt keeps a redirection where it is written, and commandWord steps over `<`, `<<` and `<<<` but not `>`: the command word is `>`"},
 	"heredoc-script": {missed: [][]string{{"mimzo", "one"}, {"quorble", "three"}},
