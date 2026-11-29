@@ -1,6 +1,14 @@
 package hooks
 
-import "testing"
+import (
+	"fmt"
+	"reflect"
+	"slices"
+	"strings"
+	"testing"
+
+	"mvdan.cc/sh/v3/syntax"
+)
 
 // LC4: a comment ends at its newline, whatever its last character. Every
 // line here is text the reader is given; none is ever run by a shell.
@@ -30,6 +38,267 @@ func TestLC4_1_GuardsAnswer(t *testing.T) {
 					t.Errorf("%q, in a row %v: %q, the plain command gets %q", before+c.cmd, inRow, got, want)
 				}
 			}
+		}
+	}
+}
+
+// lc4Counted is fn run with each parse counted, by dialect.
+func lc4Counted(fn func()) map[syntax.LangVariant]int {
+	n := map[syntax.LangVariant]int{}
+	parse := parseTree
+	defer func() { parseTree = parse }()
+	parseTree = func(cmd string, lang syntax.LangVariant) (*syntax.File, error) {
+		n[lang]++
+		return parse(cmd, lang)
+	}
+	fn()
+	return n
+}
+
+// lc4Same is why line and plain read differently, in either dialect or in
+// what the guards are given; "" when they read the same.
+func lc4Same(line, plain string) string {
+	read := func(cmd string, lang syntax.LangVariant) string {
+		segs, mark, texts, tail, ok := readTree(cmd, 0, lang)
+		return fmt.Sprintf("%q mark %q texts %q tail %q ok %v", segs, mark, texts, tail, ok)
+	}
+	for _, lang := range dialects {
+		if got, want := read(line, lang), read(plain, lang); got != want {
+			return fmt.Sprintf("%v: %s, want %s", lang, got, want)
+		}
+	}
+	if got, want := treeSegments(line, 0), treeSegments(plain, 0); !reflect.DeepEqual(got, want) {
+		return fmt.Sprintf("%q, want %q", got, want)
+	}
+	return ""
+}
+
+// TestLC4_2_AsWithoutTheBackslash: each form reads, in both dialects, as the
+// same line with the backslashes that end its comments taken out. An `@` is
+// such a backslash; every other backslash stays.
+func TestLC4_2_AsWithoutTheBackslash(t *testing.T) {
+	forms := []string{
+		// one, several, and one on a line of its own
+		"echo red # blue @\nmimzo one",
+		"echo red #@\nmimzo one",
+		"echo red # blue @\r\nmimzo one",
+		"echo red # blue @\n  mimzo one",
+		"echo red # blue @\n\nmimzo one",
+		"echo red # blue @\n",
+		"# blue @\nmimzo one",
+		"echo red\n# blue @\nmimzo one",
+		"echo red # blue @\n# green @\n  # pink @\nmimzo one",
+		"echo red # blue @\nmimzo one # green @\r\nquorble two # pink @\nzanby three",
+		// after an operator
+		"echo red && # blue @\nmimzo one",
+		"echo red || # blue @\nmimzo one",
+		"echo red | # blue @\nmimzo one",
+		"echo red; # blue @\nmimzo one",
+		"echo red & # blue @\nmimzo one",
+		// in a block, a function body and the other compound commands, where
+		// the joined line can be one the parser rejects
+		"{ echo red # blue @\nmimzo one; }",
+		"{ # blue @\nmimzo one\n}",
+		"{\necho red # blue @\nmimzo one # green @\n}\nquorble two",
+		"(echo red # blue @\n)\nmimzo one",
+		"f() { echo red # blue @\nmimzo one # green @\n}",
+		"f() # blue @\n{ mimzo one; }",
+		"function f { # blue @\nmimzo one # green @\n}",
+		"if true # blue @\nthen mimzo one # green @\nelse # pink @\nquorble two # grey @\nfi # red @\nzanby three",
+		"while true # blue @\ndo # green @\nmimzo one # pink @\ndone",
+		"for x in a b # blue @\ndo mimzo one # green @\ndone",
+		"case x # blue @\nin # green @\na) # pink @\nmimzo one # grey @\n;; # red @\n# one @\n# two @\nb) quorble two;;\nesac",
+		"x=( # blue @\na # green @\n# pink @\nb # grey @\n) # red @\nmimzo one",
+		"[[ a == b && # blue @\nc ]] # green @\nmimzo one",
+		"[[ a # blue @\n== b ]]; mimzo one",
+		"{ echo red # blue @\n} > out # green @\nmimzo one",
+		// beside what is no comment
+		"echo \"# red \\\n\" # blue @\nmimzo one",
+		"echo a#b \\\n  red # blue @\nmimzo one",
+		"{ echo \" # red \\\n\" 'x # y \\\n' # blue @\nmimzo one # green @\n}",
+		"echo red # 'blue @\nmimzo one # don't @\nquorble two",
+		"echo red # blue \\\\\nmimzo one # green @\nquorble two",
+		"cat <<E # blue @\n# text \\\nmore\nE\nmimzo one",
+		"cat <<'E' && # blue @\n# text \\\nE\nmimzo one",
+		// in a substitution, unread with the backslash and without it
+		"echo $(echo red # blue @\nmimzo one)",
+		"echo \"$(echo red # blue @\n)\" # green @\nmimzo one",
+		"echo `echo red # blue @\nmimzo one`",
+		"echo ${x:-$(echo red # 'blue @\nmimzo one)} # don't @\nquorble two",
+	}
+	for _, form := range forms {
+		line, plain := strings.ReplaceAll(form, "@", "\\"), strings.ReplaceAll(form, "@", "")
+		if why := lc4Same(line, plain); why != "" {
+			t.Errorf("%q: %s", line, why)
+		}
+	}
+	// a string read again, at every depth: each string's own words keep the
+	// backslash, and what is read from it does not
+	plainWords := func(cmd string) string {
+		return strings.ReplaceAll(fmt.Sprintf("%q", treeSegments(cmd, 0)), `\\\n`, `\n`)
+	}
+	quote := func(s string) string { return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'" }
+	nested := "{ echo red # blue @\nmimzo one # green @\n}"
+	for depth := 1; depth <= maxDepth; depth++ {
+		nested = "echo red # blue @\nsh -c " + quote(nested)
+		line, plain := strings.ReplaceAll(nested, "@", "\\"), strings.ReplaceAll(nested, "@", "")
+		if got, want := plainWords(line), plainWords(plain); got != want || !strings.Contains(got, `["mimzo" "one"]`) {
+			t.Errorf("%q: %s, want %s", line, got, want)
+		}
+	}
+	for _, form := range []string{
+		"eval 'echo red # blue @\nmimzo one'",
+		"env -S 'echo red # blue @\nmimzo one'",
+		"find . -exec sh -c 'echo red # blue @\nmimzo one' ';'",
+	} {
+		line, plain := strings.ReplaceAll(form, "@", "\\"), strings.ReplaceAll(form, "@", "")
+		if got, want := plainWords(line), plainWords(plain); got != want || !strings.Contains(got, `["mimzo" "one"]`) {
+			t.Errorf("%q: %s, want %s", line, got, want)
+		}
+	}
+	// the comparison can fail
+	if lc4Same("mimzo one", "mimzo two") == "" {
+		t.Error("two different lines read the same")
+	}
+	// and the form that began this names both commands, read whole
+	if got, want := Segments("echo red # blue \\\nmimzo one"), [][]string{{"echo", "red"}, {"mimzo", "one"}}; !reflect.DeepEqual(got, want) {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+// TestLC4_3_Unread: a line past the bound, and one where a comment may have
+// ended so and the tree cannot show it, carry unreadMark, and in a row the
+// guards deny them, harmless or not.
+func TestLC4_3_Unread(t *testing.T) {
+	comments := func(n int) string { return strings.Repeat("echo red # blue \\\n", n) }
+	inside := comments(maxParses-1) + "mimzo one"
+	if why := lc4Same(inside, strings.ReplaceAll(inside, "\\", "")); why != "" {
+		t.Errorf("the last line inside the bound: %s", why)
+	}
+	for lang, n := range lc4Counted(func() { treeSegments(comments(3*maxParses), 0) }) {
+		if n != maxParses {
+			t.Errorf("a line past the bound: %d parses under %v, want %d", n, lang, maxParses)
+		}
+	}
+	for _, c := range []struct{ name, before, after string }{
+		{"past the bound", comments(maxParses), ""},
+		{"rejected", "echo red # blue \\\n", " )"},
+		{"rejected, in a block", "{ echo red # blue \\\n", " ) }"},
+		{"a comment the parser drops", "time # blue \\\n\n", ""},
+		{"a comment the parser drops, in a block", "{ echo red # blue \\\ntime # green \\\n\n", "\n}"},
+	} {
+		line := c.before + "mimzo one" + c.after
+		if segs := Segments(line); !slices.ContainsFunc(segs, func(s []string) bool { return slices.Equal(s, []string{unreadMark}) }) {
+			t.Errorf("%s: %q has no unreadMark: %q", c.name, line, segs)
+		}
+		if got := hookSays(t, line, true); got != "unreadable" {
+			t.Errorf("%s: %q in a row: %q, want unreadable", c.name, line, got)
+		}
+		for _, cmd := range []string{"git push origin main", "git commit --amend", "relay run"} {
+			if got := hookSays(t, c.before+cmd+c.after, true); got == "" {
+				t.Errorf("%s: %q in a row is allowed", c.name, c.before+cmd+c.after)
+			}
+		}
+		// outside a row nothing reads the mark: the loose reading answers
+		if line := c.before + "git commit --amend" + c.after; !strings.HasPrefix(c.name, "rejected") && hookSays(t, line, false) != "amend" {
+			t.Errorf("%s: %q outside a row is not denied", c.name, line)
+		}
+	}
+}
+
+// TestLC4_4_NotAComment: what is no such comment reads as it did before LC4
+// (each want is that reader's answer), with one parse a dialect.
+func TestLC4_4_NotAComment(t *testing.T) {
+	for _, c := range []struct {
+		line string
+		want [][]string
+	}{
+		{"echo \"# blue \\\nmimzo one\"", [][]string{{"echo", "# blue mimzo one"}}},
+		{"echo '# blue \\\nmimzo one'", [][]string{{"echo", "# blue \\\nmimzo one"}}},
+		{"echo $'# blue \\\nmimzo one'", [][]string{{"echo", "# blue \\\nmimzo one"}}},
+		{"echo a#b \\\n  mimzo one", [][]string{{"echo", "a#b", "mimzo", "one"}}},
+		{"echo a\\\n#b \\\n  mimzo one", [][]string{{"echo", "a#b", "mimzo", "one"}}},
+		{"echo \\# blue \\\n  mimzo one", [][]string{{"echo", "#", "blue", "mimzo", "one"}}},
+		{"echo \"$x\"#b \\\n  mimzo one", [][]string{{"echo", "$x#b", "mimzo", "one"}}},
+		{"echo \"#\" \\\n  mimzo one", [][]string{{"echo", "#", "mimzo", "one"}}},
+		{"cat <<E\n# blue \\\nmore\nE\nmimzo one", [][]string{{"cat", "<<"}, {"mimzo", "one"}}},
+		{"cat <<'E'\n# blue \\\nE\nmimzo one", [][]string{{"cat", "<<"}, {"mimzo", "one"}}},
+		{"cat <<-E\n\t# blue \\\n\tmore\n\tE\nmimzo one", [][]string{{"cat", "<<"}, {"mimzo", "one"}}},
+		{"cat <<E\nred $x # blue \\\nmore\nE\nmimzo one", [][]string{{"cat", "<<"}, {"mimzo", "one"}}},
+		{"echo ${#x} \\\n  mimzo one", [][]string{{"echo", "${#x}", "mimzo", "one"}}},
+		{"echo ${x#y} \\\n  mimzo one", [][]string{{"echo", "${x#y}", "mimzo", "one"}}},
+		{"echo \"${x##*/}\" ${x/#a/b} \\\n  mimzo one", [][]string{{"echo", "${x##*/}", "${x/#a/b}", "mimzo", "one"}}},
+		{"echo $# \\\n  mimzo one", [][]string{{"echo", "$#", "mimzo", "one"}}},
+		{"echo $((16#ff)) \\\n  mimzo one", [][]string{{"echo", "$((16#ff))", "mimzo", "one"}}},
+		{"(( x = 16#ff )) \\\n  && mimzo one", [][]string{{"((", "x=16#ff", "))"}, {"mimzo", "one"}}},
+		{"let x=16#ff \\\n  y=2", [][]string{{"let", "x=16#ff", "y=2"}}},
+		{"[[ a == x#b ]] \\\n  && mimzo one", [][]string{{"[[", "a", "x#b", "]]"}, {"mimzo", "one"}}},
+		{"[[ a =~ #b ]] \\\n  && mimzo one", [][]string{{"[[", "a", "#b", "]]"}, {"mimzo", "one"}}},
+		{"x=(a#b \"# c\" \\\n  d) mimzo one", [][]string{{"x="}, {"a#b", "# c", "d"}, {"mimzo", "one"}, {"x="}, {"a#b", "#", "c", "d"}, {"mimzo", "one"}, {unreadMark}}},
+		{"echo red \\\n  mimzo one", [][]string{{"echo", "red", "mimzo", "one"}}},
+		{"echo red && \\\n  mimzo one", [][]string{{"echo", "red"}, {"mimzo", "one"}}},
+		{"echo red \\\r\n  mimzo one", [][]string{{"echo", "red", "mimzo", "one"}}},
+		{"echo red \\\n# blue\nmimzo one", [][]string{{"echo", "red"}, {"mimzo", "one"}}},
+		{"echo red # blue\nmimzo one", [][]string{{"echo", "red"}, {"mimzo", "one"}}},
+		{"echo red # blue \\\\\nmimzo one", [][]string{{"echo", "red"}, {"mimzo", "one"}}},
+		{"echo red # blue \\ \nmimzo one", [][]string{{"echo", "red"}, {"mimzo", "one"}}},
+		{"echo red # blue \\", [][]string{{"echo", "red"}}},
+		{"{ echo red # blue\nmimzo one\n}", [][]string{{"echo", "red"}, {"mimzo", "one"}}},
+		{"echo $(echo red # blue\nmimzo one)", [][]string{{"echo", "red"}, {"mimzo", "one"}, {"echo", "$()"}, {unreadMark}, {"echo"}, {"echo", "red", "#", "blue"}, {"mimzo", "one"}}},
+		{"echo red \\\n  mimzo one )", [][]string{{"echo", "red", "mimzo", "one"}, {unreadMark}}},
+		{"echo a#b \\\n  mimzo one )", [][]string{{"echo", "a#b", "mimzo", "one"}, {unreadMark}}},
+		{"echo red # blue\nmimzo one )", [][]string{{"echo", "red"}, {"#", "blue"}, {"mimzo", "one"}, {unreadMark}, {"echo", "red", "#", "blue"}, {"mimzo", "one"}}},
+	} {
+		var got [][]string
+		n := lc4Counted(func() { got = treeSegments(c.line, 0) })
+		if !reflect.DeepEqual(got, c.want) {
+			t.Errorf("%q: %q, want %q", c.line, got, c.want)
+		}
+		for _, lang := range dialects {
+			if n[lang] != 1 {
+				t.Errorf("%q: %d parses under %v, want 1", c.line, n[lang], lang)
+			}
+		}
+	}
+}
+
+// TestLC4_5_APanicInALaterParse: a panic in any parse after the first is
+// under readTree's recover as the first's is, and gives boundMark.
+func TestLC4_5_APanicInALaterParse(t *testing.T) {
+	parse := parseTree
+	defer func() { parseTree = parse }()
+	for _, c := range []struct {
+		line string
+		at   int
+	}{
+		{"echo red # blue \\\nmimzo one", 2},
+		{"echo red # blue \\\necho red # green \\\nmimzo one", 3},
+		{"{ echo red # blue \\\n}", 2},
+	} {
+		for _, lang := range dialects {
+			n := 0
+			parseTree = func(cmd string, l syntax.LangVariant) (*syntax.File, error) {
+				if n++; n == c.at {
+					panic("boom")
+				}
+				return parse(cmd, l)
+			}
+			if _, mark, _, _, ok := readTree(c.line, 0, lang); mark != boundMark || ok {
+				t.Errorf("%q under %v: mark %q, ok %v, want boundMark and false", c.line, lang, mark, ok)
+			}
+			if n != c.at {
+				t.Errorf("%q under %v: %d parses, want %d", c.line, lang, n, c.at)
+			}
+		}
+		n := 0
+		parseTree = func(cmd string, l syntax.LangVariant) (*syntax.File, error) {
+			if n++; n == c.at {
+				panic("boom")
+			}
+			return parse(cmd, l)
+		}
+		if segs := treeSegments(c.line, 0); !slices.ContainsFunc(segs, func(s []string) bool { return slices.Equal(s, []string{boundMark}) }) {
+			t.Errorf("%q: %q has no boundMark", c.line, segs)
 		}
 	}
 }

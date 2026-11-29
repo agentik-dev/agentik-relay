@@ -10,6 +10,7 @@ package hooks
 import (
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 
@@ -29,6 +30,10 @@ var dialects = []syntax.LangVariant{syntax.LangBash, syntax.LangZsh}
 // seam, to put a panic or a node kind the walker does not know under the
 // reader's own recover. Nil outside a test.
 var walkTree func(w *walker, f *syntax.File)
+
+// maxParses bounds the parses one dialect's reading of one text takes
+// (parseLine): a hook has little time. A text that needs more is unread.
+const maxParses = 16
 
 // parseTree is the parser one dialect's reading goes through. A test swaps
 // it, to put a panic in the parser under the reader's own recover.
@@ -66,17 +71,23 @@ func treeSegments(cmd string, depth int) [][]string {
 		readings [][][]string
 		out      [][]string
 		unread   bool
-		bound    bool   // a reading gave up: the depth bound, or a panic
-		parsed   bool   // a dialect parsed the line to its end
-		rest     string // the longest tail a dialect left unparsed
+		bound    bool     // a reading gave up: the depth bound, or a panic
+		parsed   bool     // a dialect parsed the line to its end
+		rest     string   // the longest tail a dialect left unparsed
+		whole    []string // the line as each dialect's reading has it
 	)
 	for _, lang := range dialects {
-		segs, mark, tail, ok := readTree(cmd, depth, lang)
+		segs, mark, texts, tail, ok := readTree(cmd, depth, lang)
 		unread = unread || mark != ""
 		bound = bound || mark == boundMark
 		parsed = parsed || ok
 		if len(tail) > len(rest) {
 			rest = tail
+		}
+		for _, t := range texts {
+			if !slices.Contains(whole, t) {
+				whole = append(whole, t)
+			}
 		}
 		dup := false
 		for _, r := range readings {
@@ -97,8 +108,10 @@ func treeSegments(cmd string, depth int) [][]string {
 	if bound {
 		out = append(out, []string{boundMark})
 	}
-	if parsed || rest != cmd {
-		out = append(out, loose(cmd, depth)...) // else it is read above
+	for _, t := range whole {
+		if parsed || rest != t {
+			out = append(out, loose(t, depth)...) // else it is read above
+		}
 	}
 	return out
 }
@@ -124,15 +137,23 @@ func looseNest(text string) int {
 // what it cannot hold; and boundMark when the reader gave up, the walker at
 // the depth bound or either on a panic. What was read before that is still
 // returned. ok is whether the parser took the line to its end, and tail is
-// what it left when not.
-func readTree(cmd string, depth int, lang syntax.LangVariant) (segs [][]string, mark, tail string, ok bool) {
+// what it left when not. texts is the line for the loose reading: as this
+// reading has it, each comment ended at its newline, and, when a comment may
+// still be joined to the line after it (parseLine), once more with every
+// newline after a backslash ending its line.
+func readTree(cmd string, depth int, lang syntax.LangVariant) (segs [][]string, mark string, texts []string, tail string, ok bool) {
 	w := &walker{src: cmd, depth: depth}
 	defer func() {
 		if recover() != nil {
-			segs, mark, tail, ok = w.marked(), boundMark, cmd, false
+			segs, mark, texts, tail, ok = w.marked(), boundMark, []string{cmd}, cmd, false
 		}
 	}()
-	f, err := parseTree(cmd, lang)
+	f, src, cut, joined, err := parseLine(cmd, lang)
+	w.src, w.cut, w.unread = src, cut, joined
+	texts = []string{without(src, 0, len(src), cut)}
+	if joined {
+		texts = append(texts, strings.NewReplacer("\\\n", "\n", "\\\r\n", "\n").Replace(texts[0]))
+	}
 	if f != nil {
 		if walkTree != nil {
 			walkTree(w, f)
@@ -143,9 +164,212 @@ func readTree(cmd string, depth int, lang syntax.LangVariant) (segs [][]string, 
 	}
 	if err != nil {
 		w.unread = true
-		return w.marked(), w.mark(), unparsed(cmd, f), false
+		rest := unparsed(src, f)
+		return w.marked(), w.mark(), texts, without(src, len(src)-len(rest), len(src), cut), false
 	}
-	return w.marked(), w.mark(), "", true
+	return w.marked(), w.mark(), texts, "", true
+}
+
+// parseLine is parseTree with each comment ended at its newline (LC4). The
+// parser ends a comment at a backslash and its newline too, but as one that
+// joins two lines: it gives no newline, and the next line is read as more of
+// the statement before the comment. No shell does that. So the first comment
+// that ended so gets a space for its backslash, which keeps every offset
+// true, and the text is parsed again, until none is left. The first is
+// always a comment, since all before it was read right; a later one is one
+// only once the text parses with the first put right.
+//
+// A rejected text's tree does not hold the statement that was rejected, and
+// a join can be what got it rejected (`{ a # b \` before a `}` line). So
+// when that tree shows no such comment, every later line end that may be one
+// gets its space at once. That guess counts only if the text is then parsed to
+// its end and the tree bears each space out; the first one it does not gets
+// its backslash back, and the text is parsed again. What a comment is
+// depends only on what is before it, so a text whose every space ends a
+// comment, and that has no comment joined, is the line as the shells read
+// it. A guess that fails is dropped: the line is rejected as it was.
+//
+// src is the text f is the tree of, and cut the offsets of its spaces.
+// joined is whether a comment may still be joined to the line after it: the
+// parses ran out (maxParses), or the parser dropped a comment from the tree
+// where one may have ended so.
+func parseLine(cmd string, lang syntax.LangVariant) (f *syntax.File, src string, cut []int, joined bool, err error) {
+	f, err = parseTree(cmd, lang)
+	ends := lineEnds(cmd)
+	if len(ends) == 0 {
+		return f, cmd, nil, false, err
+	}
+	var (
+		spaced = make([]bool, len(ends))
+		guess  bool
+		was    func() // puts back the text from before the guess
+	)
+	src = cmd
+	for n := 1; ; n++ {
+		if guess && err != nil {
+			was()
+			return f, src, cut, false, err
+		}
+		i, found := misread(f, src, ends, spaced, guess)
+		switch {
+		case found:
+			spaced[i] = !spaced[i]
+		case err == nil:
+			return f, src, cut, dropped(f, src, ends, spaced), nil
+		default:
+			f0, src0, cut0, err0 := f, src, cut, err
+			was = func() { f, src, cut, err = f0, src0, cut0, err0 }
+			for k := len(ends) - 1; k >= 0 && !spaced[k]; k-- {
+				if opens(src, ends[k]) {
+					spaced[k], guess = true, true
+				}
+			}
+			if !guess {
+				return f, src, cut, false, err
+			}
+		}
+		if n == maxParses {
+			if guess {
+				was()
+			}
+			return f, src, cut, true, err
+		}
+		b := []byte(cmd)
+		cut = nil
+		for k, on := range spaced {
+			if on {
+				b[ends[k]] = ' '
+				cut = append(cut, ends[k])
+			}
+		}
+		src = string(b)
+		f, err = parseTree(src, lang)
+	}
+}
+
+// lineEnds is the offset of each backslash right before a newline (LF or CR
+// LF) with a `#` before it on its line: where a comment may have ended so.
+func lineEnds(cmd string) []int {
+	var ends []int
+	for at := 0; ; {
+		n := strings.IndexByte(cmd[at:], '\n')
+		if n < 0 {
+			return ends
+		}
+		line := strings.TrimSuffix(cmd[at:at+n], "\r")
+		if k := len(line) - 1; k > 0 && line[k] == '\\' && strings.IndexByte(line, '#') >= 0 {
+			ends = append(ends, at+k)
+		}
+		at += n + 1
+	}
+}
+
+// opens is whether the line that ends at end has a `#` where a comment could
+// start: at the line's start, or after a blank or an operator.
+func opens(src string, end int) bool {
+	at := strings.LastIndexByte(src[:end], '\n') + 1
+	for i := at; i < end; i++ {
+		if src[i] == '#' && (i == at || strings.IndexByte(" \t\r;&|()<>`", src[i-1]) >= 0) {
+			return true
+		}
+	}
+	return false
+}
+
+// misread is the first of ends that f, the tree of src, shows as not what it
+// is: a comment ended there with its backslash and newline, so it wants a
+// space; or, in a guess, it has a space and no comment runs to it, so it
+// wants its backslash back. Outside a guess each space is already sure, and
+// the tree of a rejected text need not hold its comment.
+func misread(f *syntax.File, src string, ends []int, spaced []bool, guess bool) (int, bool) {
+	if f == nil {
+		return 0, false
+	}
+	var joins, runs = make([]bool, len(ends)), make([]bool, len(ends))
+	note := func(c *syntax.Comment) {
+		hash := int(c.Hash.Offset())
+		i := sort.SearchInts(ends, hash)
+		if i == len(ends) {
+			return
+		}
+		if strings.HasSuffix(c.Text, "\\\n") {
+			joins[i] = true
+		} else if hash+len(c.Text) == ends[i] {
+			runs[i] = true // its last character is the space
+		}
+	}
+	syntax.Walk(f, func(node syntax.Node) bool {
+		// the library's walk leaves out some of these nodes' comments
+		var more []syntax.Comment
+		switch x := node.(type) {
+		case *syntax.Comment:
+			note(x)
+		case *syntax.Stmt:
+			more = x.Comments
+		case *syntax.CaseItem:
+			more = x.Comments
+		case *syntax.ArrayElem:
+			more = x.Comments
+		}
+		for k := range more {
+			note(&more[k])
+		}
+		return true
+	})
+	for i := range ends {
+		if joins[i] && !spaced[i] || guess && spaced[i] && !runs[i] {
+			return i, true
+		}
+	}
+	return 0, false
+}
+
+// dropped is whether a comment f does not hold may have ended at one of ends
+// that has no space: the parser drops some (one after a bare `time`, say).
+// It asks what the last `#` before each is: in a literal, in quotes, in a
+// comment f holds, or in the marks of an expansion or of arithmetic. One
+// that is in none of them may be in a comment.
+func dropped(f *syntax.File, src string, ends []int, spaced []bool) bool {
+	var hashes []int
+	for k, end := range ends {
+		if !spaced[k] {
+			hashes = append(hashes, strings.LastIndexByte(src[:end], '#'))
+		}
+	}
+	if f == nil || len(hashes) == 0 {
+		return false
+	}
+	known := make([]bool, len(hashes))
+	set := func(a, b int, is bool) {
+		for k := sort.SearchInts(hashes, a); k < len(hashes) && hashes[k] < b; k++ {
+			known[k] = is
+		}
+	}
+	syntax.Walk(f, func(node syntax.Node) bool {
+		// an outer node comes before the nodes in it, so the innermost says
+		switch x := node.(type) {
+		case *syntax.Lit, *syntax.SglQuoted, *syntax.Comment, *syntax.ParamExp,
+			*syntax.ArithmExp, *syntax.ArithmCmd, *syntax.LetClause, *syntax.UnaryArithm,
+			*syntax.ExtGlob:
+			set(int(x.Pos().Offset()), int(x.End().Offset()), true)
+		case *syntax.CmdSubst, *syntax.ProcSubst:
+			set(int(x.Pos().Offset()), int(x.End().Offset()), false)
+		}
+		return true
+	})
+	return slices.Contains(known, false)
+}
+
+// without is src[a:b] with the bytes at the offsets cut left out.
+func without(src string, a, b int, cut []int) string {
+	var out strings.Builder
+	for _, at := range cut {
+		if at >= a && at < b {
+			out.WriteString(src[a:at])
+			a = at + 1
+		}
+	}
+	return out.String() + src[a:b]
 }
 
 // unparsed is what follows the last statement the parser read whole.
@@ -284,6 +508,7 @@ func loose(text string, depth int) [][]string {
 // walker turns one tree into segments.
 type walker struct {
 	src    string
+	cut    []int // the offsets in src that are no part of the line (parseLine)
 	depth  int
 	segs   [][]string
 	simple int  // the simple commands read
@@ -330,14 +555,14 @@ func (w *walker) emit(words []string) {
 	}
 }
 
-// text is the node's own bytes in the source.
+// text is the node's own bytes in the source, without the cut ones.
 func (w *walker) text(n syntax.Node) string {
 	a, b := int(n.Pos().Offset()), int(n.End().Offset())
 	if !n.Pos().IsValid() || !n.End().IsValid() || b > len(w.src) || a > b {
 		w.unread = true
 		return ""
 	}
-	return w.src[a:b]
+	return without(w.src, a, b, w.cut)
 }
 
 // stmt reads one statement: a simple command is a segment (its
