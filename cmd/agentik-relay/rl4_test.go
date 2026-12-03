@@ -187,32 +187,45 @@ func rl4Age(t *testing.T, p string) {
 	}
 }
 
+// rl4Born is when pid started, as the lock names it: ps's lstart in UTC and
+// the C locale, its blanks dashes.
+func rl4Born(t *testing.T, pid int) string {
+	t.Helper()
+	cmd := exec.Command("ps", "-o", "lstart=", "-p", strconv.Itoa(pid))
+	cmd.Env = append(os.Environ(), "LC_ALL=C", "TZ=UTC0")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("ps -o lstart= -p %d: %v", pid, err)
+	}
+	return strings.Join(strings.Fields(string(out)), "-")
+}
+
 // TestRL4_2_StaleLock (R1): a lock whose holder is gone, which names no
-// pid, or which is over a minute old is taken, the door written and the
-// lock gone, with a stale take folder too; a fresh lock of a live holder is
-// waited for, the door untouched until it goes.
+// holder, or whose pid now starts at another time (a pid used again) is
+// taken at once, the door written and the lock gone, with a stale take
+// folder too; a live holder's lock, however old, is waited for, the door
+// untouched until it goes (review 1's F1).
 func TestRL4_2_StaleLock(t *testing.T) {
 	dw1Copy(t)
 	dead := exec.Command("true")
 	if err := dead.Run(); err != nil {
 		t.Fatal(err)
 	}
-	live := strconv.Itoa(os.Getpid())
+	live := strconv.Itoa(os.Getpid()) + "@" + rl4Born(t, os.Getpid())
+	gone := strconv.Itoa(dead.ProcessState.Pid()) + "@Thu-Jan-1-00:00:00-2026"
 	for _, c := range []struct {
 		name, target string
-		aged, take   bool
+		take         bool
 	}{
-		{"gone", strconv.Itoa(dead.ProcessState.Pid()), false, false},
-		{"junk", "no-pid", false, false},
-		{"aged", live, true, false},
-		{"take", strconv.Itoa(dead.ProcessState.Pid()), false, true},
+		{"gone", gone, false},
+		{"junk", "no-pid", false},
+		{"bare", strconv.Itoa(os.Getpid()), false},
+		{"reused", strconv.Itoa(os.Getpid()) + "@Thu-Jan-1-00:00:00-2026", false},
+		{"take", gone, true},
 	} {
 		d := t.TempDir()
 		door := dw1Door(t, d, "door", "0.0.9", "")
 		lock := rl4Lock(t, door, c.target)
-		if c.aged {
-			rl4Age(t, lock)
-		}
 		if c.take {
 			if err := os.Mkdir(lock[:len(lock)-len("lock")]+"take", 0o755); err != nil {
 				t.Fatal(err)
@@ -247,6 +260,7 @@ func TestRL4_2_StaleLock(t *testing.T) {
 	door := dw1Door(t, d, "door", "0.0.9", "")
 	before := dw1Read(t, door)
 	lock := rl4Lock(t, door, live)
+	rl4Age(t, lock)
 	cmd := exec.Command("sh", dw1Script, dw1Vendored, door)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
@@ -256,7 +270,7 @@ func TestRL4_2_StaleLock(t *testing.T) {
 	var ended error
 	select {
 	case ended = <-done:
-		t.Errorf("a live holder's fresh lock: the run ended (%v) while it was held", ended)
+		t.Errorf("a live holder's aged lock: the run ended (%v) while it was held", ended)
 		done <- ended
 	case <-time.After(500 * time.Millisecond):
 	}
@@ -278,4 +292,57 @@ func TestRL4_2_StaleLock(t *testing.T) {
 		t.Error("after the lock went the door was not written")
 	}
 	dw1Only(t, d, "door")
+}
+
+// TestRL4_6_Stalled (R1, review 1's F1): a holder whose write stalls past a
+// minute keeps the lock. Its install, first on PATH, ages the lock as a
+// minute would and stalls 3 s; a run from a newer source started meanwhile
+// waits, then writes over the holder's door. The door ends at the newest,
+// both runs exit 0 silently, nothing is left beside it.
+func TestRL4_6_Stalled(t *testing.T) {
+	dw1Copy(t)
+	real, err := exec.LookPath("install")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := t.TempDir()
+	mid := dw1Door(t, s, "src-0.2.0", "0.2.0", "# 0.2.0\n")
+	top := dw1Door(t, s, "src-0.3.0", "0.3.0", "# 0.3.0\n")
+	d := t.TempDir()
+	door := dw1Door(t, d, "door", "0.1.0", "")
+	bin := t.TempDir()
+	shim := "#!/bin/sh\ntouch -h -t 202001010000 '" + door + ".install-door.lock' 2>/dev/null\nsleep 3\nexec '" + real + "' \"$@\"\n"
+	if err := os.WriteFile(filepath.Join(bin, "install"), []byte(shim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	var hOut, wOut bytes.Buffer
+	h := exec.Command("sh", dw1Script, mid, door)
+	rl4Path(bin)(h)
+	h.Stdout, h.Stderr = &hOut, &hOut
+	if err := h.Start(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Second)
+	w := exec.Command("sh", dw1Script, top, door)
+	w.Stdout, w.Stderr = &wOut, &wOut
+	if err := w.Run(); err != nil || wOut.Len() != 0 {
+		t.Errorf("the newer run: %v, output %q; want exit 0 and none", err, wOut.String())
+	}
+	if err := h.Wait(); err != nil || hOut.Len() != 0 {
+		t.Errorf("the stalled holder: %v, output %q; want exit 0 and none", err, hOut.String())
+	}
+	if got := dw1Read(t, door); !bytes.Equal(got, dw1Read(t, top)) {
+		t.Errorf("the door ends at %q; want the 0.3.0 source", firstVersion(got))
+	}
+	dw1Only(t, d, "door")
+}
+
+// firstVersion is b's first VERSION= line, or the empty string.
+func firstVersion(b []byte) string {
+	for _, l := range strings.Split(string(b), "\n") {
+		if strings.HasPrefix(l, "VERSION=") {
+			return l
+		}
+	}
+	return ""
 }

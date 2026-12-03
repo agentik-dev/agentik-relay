@@ -60,22 +60,39 @@ above() {
 
 # The lock (RL4 R1): a run that would write takes it, then decides again and
 # writes under it, so runs at once end with the highest door. It is a link
-# beside DEST whose target is the holder's pid, made by ln -s, so it is there
-# with its holder named or not at all. A waiter takes it when that pid is no
-# process or the link is over a minute old (a pid used again); one waiter at
-# a time, through mkdir of the take folder, itself taken when over a minute
+# beside DEST whose target is the holder's pid and that process's start,
+# PID@START, made by ln -s, so it is there with its holder named or not at
+# all. A waiter takes it only when no process with that pid and start lives:
+# the holder is dead, or its pid was used again. A live holder keeps it
+# however long it stalls, stopped or asleep (review 1's F1). One waiter at a
+# time, through mkdir of the take folder, itself taken when over a minute
 # old.
 lock=$dest.install-door.lock
 takes=$dest.install-door.take
 held=
+me=
 
-# gone PID: PID names no running process.
-gone() {
-	case $1 in '' | *[!0-9]*) return 0 ;; esac
-	! ps -p "$1" >/dev/null 2>&1
+# born PID: when PID started, as ps's lstart in UTC and the C locale, so
+# every run reads one string, its blanks dashes (Thu-Dec-3-13:34:55-2026);
+# nothing when PID is no process.
+born() {
+	b=$(LC_ALL=C TZ=UTC0 ps -o lstart= -p "$1" 2>/dev/null) || return 0
+	# Unquoted, echo joins the words with one blank: lstart holds no glob.
+	echo $b | tr ' ' -
 }
 
-# aged PATH: PATH, never followed, was last changed over a minute ago.
+# gone HOLDER: HOLDER, a lock's PID@START, names no living process: no
+# process has that pid, or it started at another time; anything else in
+# the link names no holder.
+gone() {
+	case $1 in [0-9]*@?*) ;; *) return 0 ;; esac
+	pid=${1%%@*}
+	case $pid in *[!0-9]*) return 0 ;; esac
+	[ "$(born "$pid")" != "${1#*@}" ]
+}
+
+# aged PATH: PATH, never followed, was last changed over a minute ago; the
+# take folder only, never the lock.
 aged() {
 	[ -n "$(find "$1" -prune -mmin +1 2>/dev/null)" ]
 }
@@ -84,7 +101,8 @@ aged() {
 take() {
 	miss=0
 	waits=0
-	until ln -s "$$" "$lock" 2>/dev/null; do
+	me=$$@$(born $$)
+	until ln -s "$me" "$lock" 2>/dev/null; do
 		if [ ! -L "$lock" ]; then
 			# No lock and none made: the folder takes no write, or a
 			# holder let go between the two; five in a row is the first.
@@ -98,7 +116,7 @@ take() {
 		waits=$((waits + 1))
 		holder=
 		[ $((waits % 10)) -ne 0 ] || holder=$(readlink "$lock" 2>/dev/null) || holder=-
-		if [ -n "$holder" ] && { gone "$holder" || aged "$lock"; }; then
+		if [ -n "$holder" ] && gone "$holder"; then
 			if mkdir "$takes" 2>/dev/null; then
 				[ "$(readlink "$lock" 2>/dev/null)" != "$holder" ] || rm -f "$lock"
 				rmdir "$takes" 2>/dev/null
@@ -117,7 +135,7 @@ take() {
 tmp=
 clean() {
 	[ -z "$tmp" ] || rm -f "$tmp" 2>/dev/null
-	[ -z "$held" ] || [ "$(readlink "$lock" 2>/dev/null)" != "$$" ] || rm -f "$lock" 2>/dev/null
+	[ -z "$held" ] || [ "$(readlink "$lock" 2>/dev/null)" != "$me" ] || rm -f "$lock" 2>/dev/null
 }
 trap clean EXIT
 trap 'exit 129' HUP
