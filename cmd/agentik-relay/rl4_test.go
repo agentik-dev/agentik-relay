@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -78,4 +80,41 @@ func TestRL4_4_Mode0000(t *testing.T) {
 		t.Errorf("exits %v; want 1 1 1 for a user who is not root", codes)
 	}
 	dw1Only(t, d, "new", "old", "plain")
+}
+
+// rl4Path puts bin first on the command's PATH.
+func rl4Path(bin string) func(*exec.Cmd) {
+	return func(c *exec.Cmd) {
+		c.Env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	}
+}
+
+// TestRL4_5_Signal (R4): the signal probe. An mv on PATH sends the script
+// (its parent) HUP, INT or TERM and moves nothing, so the signal lands after
+// the temp file is written and before the move: the script exits 128 plus
+// the signal's number, the door untouched, and nothing beside it, no
+// <DEST>.install-door.<pid> and no lock.
+func TestRL4_5_Signal(t *testing.T) {
+	dw1Copy(t)
+	for _, c := range []struct {
+		sig  string
+		code int
+	}{{"HUP", 129}, {"INT", 130}, {"TERM", 143}} {
+		d := t.TempDir()
+		bin := t.TempDir()
+		shim := "#!/bin/sh\nkill -" + c.sig + " $PPID\nexit 1\n"
+		if err := os.WriteFile(filepath.Join(bin, "mv"), []byte(shim), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		door := dw1Door(t, d, "door", "0.0.9", "")
+		before := dw1Read(t, door)
+		out, errOut, code := dw1Run(t, dw1Vendored, door, rl4Path(bin))
+		if code != c.code || out != "" || errOut != "" {
+			t.Errorf("%s between the write and the mv: exit %d, stdout %q, stderr %q; want %d and no output", c.sig, code, out, errOut, c.code)
+		}
+		if !bytes.Equal(dw1Read(t, door), before) {
+			t.Errorf("%s: the door changed", c.sig)
+		}
+		dw1Only(t, d, "door")
+	}
 }

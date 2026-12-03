@@ -57,6 +57,17 @@ above() {
 	}'
 }
 
+# A signal or any exit removes the temp file this run wrote (RL4 R4): HUP,
+# INT and TERM exit 128 plus their number, through the EXIT trap.
+tmp=
+clean() {
+	[ -z "$tmp" ] || rm -f "$tmp" 2>/dev/null
+}
+trap clean EXIT
+trap 'exit 129' HUP
+trap 'exit 130' INT
+trap 'exit 143' TERM
+
 write() {
 	tmp=$dest.install-door.$$
 	if install -m 0755 "$src" "$tmp" 2>/dev/null && mv -f "$tmp" "$dest" 2>/dev/null; then
