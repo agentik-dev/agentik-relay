@@ -5,8 +5,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The RL4 tests (packet design/packets/rl4-door-race.md) run
@@ -117,4 +119,163 @@ func TestRL4_5_Signal(t *testing.T) {
 		}
 		dw1Only(t, d, "door")
 	}
+}
+
+// TestRL4_1_Race (R1): three runs at once over a door at 0.0.9, from sources
+// at 0.1.0, 0.2.0 and 0.3.0 started in a turning order, end with the 0.3.0
+// door, every one of 200 rounds; each run exits 0 silently and nothing is
+// left beside the door. Three keep it near 20 s: under the lock the runs go
+// one at a time.
+func TestRL4_1_Race(t *testing.T) {
+	dw1Copy(t)
+	s := t.TempDir()
+	var srcs []string
+	for _, v := range []string{"0.1.0", "0.2.0", "0.3.0"} {
+		srcs = append(srcs, dw1Door(t, s, "src-"+v, v, "# "+v+"\n"))
+	}
+	want := dw1Read(t, srcs[2])
+	lower := 0
+	for round := 0; round < 200; round++ {
+		d := t.TempDir()
+		door := dw1Door(t, d, "door", "0.0.9", "")
+		cmds := make([]*exec.Cmd, len(srcs))
+		outs := make([]bytes.Buffer, len(srcs))
+		for i := range srcs {
+			src := srcs[(i+round)%len(srcs)]
+			cmds[i] = exec.Command("sh", dw1Script, src, door)
+			cmds[i].Stdout, cmds[i].Stderr = &outs[i], &outs[i]
+		}
+		for _, c := range cmds {
+			if err := c.Start(); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for i, c := range cmds {
+			if err := c.Wait(); err != nil || outs[i].Len() != 0 {
+				t.Errorf("round %d, run %d: %v, output %q; want exit 0 and none", round, i, err, outs[i].String())
+			}
+		}
+		if !bytes.Equal(dw1Read(t, door), want) {
+			lower++
+		}
+		dw1Only(t, d, "door")
+		if t.Failed() {
+			break
+		}
+	}
+	if lower != 0 {
+		t.Errorf("%d of 200 rounds ended below 0.3.0; want none", lower)
+	}
+}
+
+// rl4Lock makes the lock beside door, a link to target, and returns its path.
+func rl4Lock(t *testing.T, door, target string) string {
+	t.Helper()
+	lock := door + ".install-door.lock"
+	if err := os.Symlink(target, lock); err != nil {
+		t.Fatal(err)
+	}
+	return lock
+}
+
+// rl4Age dates a link, not its target, two minutes back.
+func rl4Age(t *testing.T, p string) {
+	t.Helper()
+	at := time.Now().Add(-2 * time.Minute).Format("200601021504.05")
+	if out, err := exec.Command("touch", "-h", "-t", at, p).CombinedOutput(); err != nil {
+		t.Fatalf("touch -h %s: %v, %s", p, err, out)
+	}
+}
+
+// TestRL4_2_StaleLock (R1): a lock whose holder is gone, which names no
+// pid, or which is over a minute old is taken, the door written and the
+// lock gone, with a stale take folder too; a fresh lock of a live holder is
+// waited for, the door untouched until it goes.
+func TestRL4_2_StaleLock(t *testing.T) {
+	dw1Copy(t)
+	dead := exec.Command("true")
+	if err := dead.Run(); err != nil {
+		t.Fatal(err)
+	}
+	live := strconv.Itoa(os.Getpid())
+	for _, c := range []struct {
+		name, target string
+		aged, take   bool
+	}{
+		{"gone", strconv.Itoa(dead.ProcessState.Pid()), false, false},
+		{"junk", "no-pid", false, false},
+		{"aged", live, true, false},
+		{"take", strconv.Itoa(dead.ProcessState.Pid()), false, true},
+	} {
+		d := t.TempDir()
+		door := dw1Door(t, d, "door", "0.0.9", "")
+		lock := rl4Lock(t, door, c.target)
+		if c.aged {
+			rl4Age(t, lock)
+		}
+		if c.take {
+			if err := os.Mkdir(lock[:len(lock)-len("lock")]+"take", 0o755); err != nil {
+				t.Fatal(err)
+			}
+			rl4Age(t, lock[:len(lock)-len("lock")]+"take")
+		}
+		cmd := exec.Command("sh", dw1Script, dw1Vendored, door)
+		done := make(chan error, 1)
+		var out bytes.Buffer
+		cmd.Stdout, cmd.Stderr = &out, &out
+		if err := cmd.Start(); err != nil {
+			t.Fatal(err)
+		}
+		go func() { done <- cmd.Wait() }()
+		select {
+		case err := <-done:
+			if err != nil || out.Len() != 0 {
+				t.Errorf("%s lock: %v, output %q; want exit 0 and none", c.name, err, out.String())
+			}
+		case <-time.After(20 * time.Second):
+			cmd.Process.Kill()
+			<-done
+			t.Errorf("%s lock: the run waited 20 s on it", c.name)
+		}
+		if !bytes.Equal(dw1Read(t, door), dw1Read(t, dw1Vendored)) {
+			t.Errorf("%s lock: the door was not written", c.name)
+		}
+		dw1Only(t, d, "door")
+	}
+
+	d := t.TempDir()
+	door := dw1Door(t, d, "door", "0.0.9", "")
+	before := dw1Read(t, door)
+	lock := rl4Lock(t, door, live)
+	cmd := exec.Command("sh", dw1Script, dw1Vendored, door)
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- cmd.Wait() }()
+	var ended error
+	select {
+	case ended = <-done:
+		t.Errorf("a live holder's fresh lock: the run ended (%v) while it was held", ended)
+		done <- ended
+	case <-time.After(500 * time.Millisecond):
+	}
+	if !bytes.Equal(dw1Read(t, door), before) {
+		t.Error("the door was written under a live holder's lock")
+	}
+	os.Remove(lock)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Errorf("after the lock went: %v; want exit 0", err)
+		}
+	case <-time.After(20 * time.Second):
+		cmd.Process.Kill()
+		<-done
+		t.Error("the run waited 20 s after the lock went")
+	}
+	if !bytes.Equal(dw1Read(t, door), dw1Read(t, dw1Vendored)) {
+		t.Error("after the lock went the door was not written")
+	}
+	dw1Only(t, d, "door")
 }
