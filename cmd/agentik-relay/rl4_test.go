@@ -1,6 +1,9 @@
 package main
 
 import (
+	"bytes"
+	"os"
+	"strings"
 	"testing"
 )
 
@@ -22,4 +25,57 @@ func TestRL4_3_Integers(t *testing.T) {
 	dw1Written(t, dw1Door(t, s, "ten", "0.0.010", ""), dw1Door(t, d, "nine", "0.0.9", ""))
 	dw1Kept(t, dw1Door(t, s, "zero", "0.0.09", ""), dw1Door(t, d, "same", "0.0.9", ""), "")
 	dw1Only(t, d, "hi", "lo", "long", "nine", "same")
+}
+
+// rl4Unrunnable runs the script over a door at mode, whose version is
+// theirs, and wants it either written (exit 0, the source's bytes at 0755)
+// or said (exit 1, one stderr line naming the door, nothing on stdout, the
+// door's bytes and mode unchanged): never exit 0 with the door unrunnable.
+// It returns the exit code.
+func rl4Unrunnable(t *testing.T, d, name, theirs string, mode os.FileMode) int {
+	t.Helper()
+	door := dw1Door(t, d, name, theirs, "")
+	before := dw1Read(t, door)
+	if err := os.Chmod(door, mode); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.Chmod(door, 0o644) })
+	out, errOut, code := dw1Run(t, dw1Vendored, door)
+	fi, err := os.Lstat(door)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Chmod(door, 0o644)
+	after := dw1Read(t, door)
+	switch {
+	case code == 0:
+		if out != "" || errOut != "" || !bytes.Equal(after, dw1Read(t, dw1Vendored)) || fi.Mode().Perm() != 0o755 {
+			t.Errorf("over %s at %v: exit 0, stdout %q, stderr %q, mode %v; exit 0 wants the source's bytes at 0755, no output", name, mode, out, errOut, fi.Mode().Perm())
+		}
+	case code == 1:
+		if out != "" || strings.Count(errOut, "\n") != 1 || !strings.Contains(errOut, door) || !bytes.Equal(after, before) || fi.Mode().Perm() != mode {
+			t.Errorf("over %s at %v: exit 1, stdout %q, stderr %q, mode %v; exit 1 wants one stderr line naming the door, the door untouched", name, mode, out, errOut, fi.Mode().Perm())
+		}
+	default:
+		t.Errorf("over %s at %v: exit %d, stdout %q, stderr %q; want 0 or 1", name, mode, code, out, errOut)
+	}
+	return code
+}
+
+// TestRL4_4_Mode0000 (R3): a door at mode 0000 that holds a VERSION= line,
+// older or newer, is read and written, or the script says it could not read
+// it and exits 1; a newer door this user cannot run is said too. As a user
+// who is not root each of the three is said.
+func TestRL4_4_Mode0000(t *testing.T) {
+	dw1Copy(t)
+	d := t.TempDir()
+	codes := []int{
+		rl4Unrunnable(t, d, "old", "0.0.9", 0),
+		rl4Unrunnable(t, d, "new", "0.4.0", 0),
+		rl4Unrunnable(t, d, "plain", "0.4.0", 0o644),
+	}
+	if os.Geteuid() != 0 && (codes[0] != 1 || codes[1] != 1 || codes[2] != 1) {
+		t.Errorf("exits %v; want 1 1 1 for a user who is not root", codes)
+	}
+	dw1Only(t, d, "new", "old", "plain")
 }

@@ -11,8 +11,9 @@
 # included): left alone. SRC newer, number by number: written. Equal or newer
 # at DEST: kept, byte for byte. Written or kept prints nothing; left alone
 # prints one stdout line. Exit 0 for each; 1, with one stderr line, when SRC
-# cannot be read or the write fails; 2 for usage. The write copies SRC at 0755
-# to a temp file beside DEST, then moves it over DEST with one mv -f.
+# cannot be read, the write fails, DEST is a file that cannot be read, or
+# DEST is kept and cannot be run (RL4 R3); 2 for usage. The write copies SRC
+# at 0755 to a temp file beside DEST, then moves it over DEST with one mv -f.
 
 [ $# -eq 2 ] || { printf '%s\n' "usage: install-door SRC DEST" >&2; exit 2; }
 src=$1
@@ -72,12 +73,26 @@ if [ -L "$dest" ]; then
 fi
 [ -e "$dest" ] || write
 # Only a regular file is read: a FIFO or a device would block awk's open.
+# One this user cannot read (mode 0000) is said, never taken for no version
+# (RL4 R3).
 theirs=none
-[ -f "$dest" ] && theirs=$(version "$dest")
+if [ -f "$dest" ]; then
+	if [ ! -r "$dest" ]; then
+		printf '%s\n' "install-door: cannot read the door $door; left alone" >&2
+		exit 1
+	fi
+	theirs=$(version "$dest")
+fi
 ours=$(version "$src")
 if ! numbered "$theirs" || ! numbered "$ours"; then
 	printf '%s\n' "the door $door has no version to compare ($theirs there, $ours here); left alone"
 	exit 0
 fi
 above "$ours" "$theirs" && write
+# Kept, equal or newer: one this user cannot run is said, never left with
+# exit 0 (RL4 R3; root reads a 0000 door).
+if [ ! -x "$dest" ]; then
+	printf '%s\n' "install-door: the door $door ($theirs) cannot be run; left alone" >&2
+	exit 1
+fi
 exit 0
