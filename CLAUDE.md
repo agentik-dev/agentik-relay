@@ -1,7 +1,7 @@
 <!-- BEGIN GENERATED: decisions -->
-Generated from `DECISIONS.md` by `decisions render`; edit the ledger and rerun it, never this block.
+Generated from `DECISIONS.md` by `agentik decisions render`; edit the ledger and rerun it, never this block.
 
-The other entries in force, one line each; `decisions show N` reads one.
+The other entries in force, one line each; `agentik decisions show N` reads one.
 
 - 13 The relay: one child, one worktree, one branch (The night)
 - 16 How a row and a night stop (The night)
