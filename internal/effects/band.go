@@ -195,44 +195,24 @@ func findBandFile(read func(string) ([]byte, error), env func(string) string) ([
 	return nil, "", fmt.Errorf("band.json: none under %s", home)
 }
 
-// BandDemand is band.json's `demand` as the plan reads it (AR98 ruling 6):
-// the band and when it ends, and no more of it.
-type BandDemand struct {
-	Band  string `json:"band"`
-	Until string `json:"until"`
-}
-
 // BandFile is band.json's top level as the plan reads it (AR98 ruling 6):
-// the login's window, and the demand when there is one.
+// the login's window. A `demand` key an older session wrote is not read
+// (rm-busy-hours-relay R1).
 type BandFile struct {
-	Window string      `json:"window"`
-	Demand *BandDemand `json:"demand,omitempty"`
+	Window string `json:"window"`
 }
 
 // ReadBandFile reads the file Reset finds, its top level: no file, or one
-// not JSON, errs; a `demand` that is not an object, or whose `band` or `until`
-// is not a string or is null, is dropped, the window still read (AR98 A1
-// ruling 4, A2 ruling 2). It never asks.
+// not JSON, errs; any other key, `demand` of any shape among them, is not
+// read. It never asks.
 func ReadBandFile(fs FS, env func(string) string) (BandFile, error) {
 	data, path, err := findBandFile(fs.ReadFile, env)
 	if err != nil {
 		return BandFile{}, err
 	}
-	var raw struct {
-		Window string          `json:"window"`
-		Demand json.RawMessage `json:"demand"`
-	}
-	if err := json.Unmarshal(data, &raw); err != nil {
+	var f BandFile
+	if err := json.Unmarshal(data, &f); err != nil {
 		return BandFile{}, fmt.Errorf("%s: %v", path, err)
-	}
-	f := BandFile{Window: raw.Window}
-	var fields struct { // a null string decodes as "", as an absent one: read them raw
-		Band  json.RawMessage `json:"band"`
-		Until json.RawMessage `json:"until"`
-	}
-	if json.Unmarshal(raw.Demand, &f.Demand) != nil || json.Unmarshal(raw.Demand, &fields) != nil ||
-		string(fields.Band) == "null" || string(fields.Until) == "null" {
-		f.Demand = nil
 	}
 	return f, nil
 }

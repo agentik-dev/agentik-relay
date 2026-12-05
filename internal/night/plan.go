@@ -11,7 +11,6 @@ import (
 	"math"
 	"os"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -1169,19 +1168,11 @@ func planBand(fx effects.Effects, root string) *effects.BandFile {
 	return &f
 }
 
-// untilClock is a zoned ISO time's HH:MM, its own digits.
-var untilClock = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}T(\d{2}:\d{2})`)
-
-// bandLine is the plan's line on a login with no five-hour window: `band: no
-// 5h window`, and `· avoid to 11:00` when the demand names both.
-func bandLine(f *effects.BandFile) string {
-	s := "band: no 5h window"
-	if d := f.Demand; d != nil && d.Band != "" {
-		if m := untilClock.FindStringSubmatch(d.Until); m != nil {
-			s += " · " + d.Band + " to " + m[1]
-		}
-	}
-	return s
+// bandLine is the plan's line on a login with no five-hour window (AR98
+// ruling 6); band.json's `demand` no longer adds to it (rm-busy-hours-relay
+// R2).
+func bandLine(*effects.BandFile) string {
+	return "band: no 5h window"
 }
 
 // MeasureLine is the measure's budget and its source as `plan` and `run`
