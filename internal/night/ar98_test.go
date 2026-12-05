@@ -242,7 +242,7 @@ func TestAR98_4_PlanShowsBand(t *testing.T) {
 	same("no file")
 	for _, c := range []struct{ name, body string }{
 		{"five_hour", `{"window":"five_hour","resetsAt":"2026-10-30T10:30:00-07:00"}`},
-		{"five_hour with demand", `{"window":"five_hour","demand":{"band":"avoid","until":"2026-10-30T11:00:00-07:00"}}`},
+		{"five_hour with an old demand", `{"window":"five_hour","demand":{"band":"avoid","until":"2026-10-30T11:00:00-07:00"}}`},
 		{"no window", `{"resetsAt":"2026-10-30T10:30:00-07:00"}`},
 		{"not JSON", `not json`},
 	} {

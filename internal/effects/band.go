@@ -196,15 +196,14 @@ func findBandFile(read func(string) ([]byte, error), env func(string) string) ([
 }
 
 // BandFile is band.json's top level as the plan reads it (AR98 ruling 6):
-// the login's window. A `demand` key an older session wrote is not read
-// (rm-busy-hours-relay R1).
+// the login's window, and no other key (rm-busy-hours-relay R1).
 type BandFile struct {
 	Window string `json:"window"`
 }
 
 // ReadBandFile reads the file Reset finds, its top level: no file, or one
-// not JSON, errs; any other key, `demand` of any shape among them, is not
-// read. It never asks.
+// not JSON, errs; a key other than the window, of any shape, is not read.
+// It never asks.
 func ReadBandFile(fs FS, env func(string) string) (BandFile, error) {
 	data, path, err := findBandFile(fs.ReadFile, env)
 	if err != nil {

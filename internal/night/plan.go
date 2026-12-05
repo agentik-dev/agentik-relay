@@ -1169,8 +1169,7 @@ func planBand(fx effects.Effects, root string) *effects.BandFile {
 }
 
 // bandLine is the plan's line on a login with no five-hour window (AR98
-// ruling 6); band.json's `demand` no longer adds to it (rm-busy-hours-relay
-// R2).
+// ruling 6), and nothing after it (rm-busy-hours-relay R2).
 func bandLine(*effects.BandFile) string {
 	return "band: no 5h window"
 }
