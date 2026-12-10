@@ -32,6 +32,28 @@ func dw1Copy(t *testing.T) {
 
 var dw1VersionLine = regexp.MustCompile(`(?m)^VERSION=.*\n`)
 
+// dw1Ours is the vendored door's own VERSION, read from dw1Vendored: the
+// source's side of every line below. It was a literal pinned at each sync
+// (0.3.1 until commons' 41e7116, cb1-term-base, made the door 0.4.0, GUIDE
+// section 10's front door row), so a sync turned DW1 red with no change to
+// install-door; read here, a sync needs no test edit.
+func dw1Ours(t *testing.T) string {
+	t.Helper()
+	b, err := os.ReadFile(dw1Vendored)
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^VERSION=([0-9]+\.[0-9]+\.[0-9]+)$`).FindSubmatch(b)
+	if m == nil {
+		t.Fatal("the vendored door has no numbered VERSION= line")
+	}
+	return string(m[1])
+}
+
+// dw1Newer is a version above any door commons has shipped (0.4.0 at
+// 41e7116), so a door at it is newer than the source.
+const dw1Newer = "99.0.0"
+
 // dw1Door writes the vendored door to dir/name with its one VERSION= line
 // set to version ("" drops the line) and extra appended, and returns its path.
 func dw1Door(t *testing.T, dir, name, version, extra string) string {
@@ -137,15 +159,15 @@ func dw1Written(t *testing.T, src, dest string) {
 	}
 }
 
-// TestDW1_1_NewerKept (R2, R3): a door at 0.4.0, or one at the source's
-// 0.3.1 with a line of its own, stays byte for byte, silently (sy3-sync: the
-// vendored door is 0.3.1 now; these were 0.3.0, and before ak10-sync 0.2.0 and
-// 0.1.0).
+// TestDW1_1_NewerKept (R2, R3): a door at dw1Newer, or one at the source's
+// own version (dw1Ours) with a line of its own, stays byte for byte, silently
+// (dw1v: these were literals, 0.4.0 and 0.3.1, pinned at each sync; commons'
+// 41e7116 made the source 0.4.0).
 func TestDW1_1_NewerKept(t *testing.T) {
 	dw1Copy(t)
 	d := t.TempDir()
-	dw1Kept(t, dw1Vendored, dw1Door(t, d, "newer", "0.4.0", ""), "")
-	dw1Kept(t, dw1Vendored, dw1Door(t, d, "equal", "0.3.1", "# a line of its own\n"), "")
+	dw1Kept(t, dw1Vendored, dw1Door(t, d, "newer", dw1Newer, ""), "")
+	dw1Kept(t, dw1Vendored, dw1Door(t, d, "equal", dw1Ours(t), "# a line of its own\n"), "")
 	dw1Only(t, d, "equal", "newer")
 }
 
@@ -214,7 +236,7 @@ func TestDW1_5_NoVersion(t *testing.T) {
 		return "the door " + dest + " has no version to compare (" + theirs + " there, " + ours + " here); left alone\n"
 	}
 	door := dw1Door(t, d, "bare", "", "")
-	dw1Kept(t, dw1Vendored, door, line(door, "none", "0.3.1"))
+	dw1Kept(t, dw1Vendored, door, line(door, "none", dw1Ours(t)))
 	door = dw1Door(t, d, "old1", "0.0.9", "")
 	dw1Kept(t, dw1Door(t, s, "bare", "", ""), door, line(door, "0.0.9", "none"))
 	door = dw1Door(t, d, "old2", "0.1.0", "")
@@ -302,7 +324,7 @@ func TestDW1_7_NotAFile(t *testing.T) {
 		}
 		err = <-done
 	}
-	if want := dw1Line(fifo, "none", "0.3.1"); err != nil || out.String() != want || errb.String() != "" {
+	if want := dw1Line(fifo, "none", dw1Ours(t)); err != nil || out.String() != want || errb.String() != "" {
 		t.Errorf("over a FIFO: %v, stdout %q, stderr %q; want exit 0, %q, none", err, out.String(), errb.String(), want)
 	}
 	if fi, err := os.Lstat(fifo); err != nil || fi.Mode()&os.ModeNamedPipe == 0 {
@@ -339,7 +361,7 @@ func TestDW1_9_OneLine(t *testing.T) {
 	d := t.TempDir()
 	for i, v := range []string{`0.2.0\c`, `a\nb`, "-n"} {
 		door := dw1Door(t, d, "door"+string(rune('a'+i)), v, "")
-		dw1Kept(t, dw1Vendored, door, dw1Line(door, v, "0.3.1"))
+		dw1Kept(t, dw1Vendored, door, dw1Line(door, v, dw1Ours(t)))
 	}
 	dw1Only(t, d, "doora", "doorb", "doorc")
 }
