@@ -182,8 +182,9 @@ func TestAR98_1_NoneDeniedStopsAsWeekly(t *testing.T) {
 var ar98Seconds = regexp.MustCompile(` in [0-9.]+s`)
 
 // TestAR98_4_PlanShowsBand (ruling 6): on band.json's window `none` the plan
-// prints one line, with `demand`'s band and the until's own HH:MM when it is
-// there, and its JSON gains `band`; on any other window, `band: off`, a file
+// prints `band: no 5h window` alone, and its JSON gains `band`, the window
+// alone: a stale band.json's `demand`, of any shape, shows nowhere
+// (rm-busy-hours-relay R2); on any other window, `band: off`, a file
 // not readable or none, the print and the JSON are today's. It never asks.
 func TestAR98_4_PlanShowsBand(t *testing.T) {
 	w, q, by := nightWorld(t, spec{id: "r1", echo: "ok", fixture: "ok.jsonl"})
@@ -241,7 +242,7 @@ func TestAR98_4_PlanShowsBand(t *testing.T) {
 	same("no file")
 	for _, c := range []struct{ name, body string }{
 		{"five_hour", `{"window":"five_hour","resetsAt":"2026-10-30T10:30:00-07:00"}`},
-		{"five_hour with demand", `{"window":"five_hour","demand":{"band":"avoid","until":"2026-10-30T11:00:00-07:00"}}`},
+		{"five_hour with an old demand", `{"window":"five_hour","demand":{"band":"avoid","until":"2026-10-30T11:00:00-07:00"}}`},
 		{"no window", `{"resetsAt":"2026-10-30T10:30:00-07:00"}`},
 		{"not JSON", `not json`},
 	} {
@@ -249,20 +250,15 @@ func TestAR98_4_PlanShowsBand(t *testing.T) {
 		same(c.name)
 	}
 
-	for _, c := range []struct{ name, body, line, demand string }{
-		{"demand", `{"window":"none","demand":{"band":"avoid","until":"2026-10-30T11:00:00-07:00","next":{"band":"free"}}}`,
-			"band: no 5h window · avoid to 11:00", `"demand":{"band":"avoid","until":"2026-10-30T11:00:00-07:00"}`},
-		{"the until's own digits, UTC", `{"window":"none","demand":{"band":"avoid","until":"2026-10-30T18:05:00Z"}}`,
-			"band: no 5h window · avoid to 18:05", `"demand":{"band":"avoid","until":"2026-10-30T18:05:00Z"}`},
-		{"no demand", `{"window":"none"}`, "band: no 5h window", ""},
-		{"a null demand", `{"window":"none","demand":null}`, "band: no 5h window", ""},
-		{"an until with no digits", `{"window":"none","demand":{"band":"avoid","until":"soon"}}`, "band: no 5h window", `"demand":{"band":"avoid","until":"soon"}`},
-		{"a demand with no band", `{"window":"none","demand":{"until":"2026-10-30T11:00:00-07:00"}}`, "band: no 5h window", `"demand":{"band":"","until":"2026-10-30T11:00:00-07:00"}`},
-		{"an until with its date not first", `{"window":"none","demand":{"band":"avoid","until":"by 2026-10-30T11:00:00-07:00"}}`, "band: no 5h window", `"demand":{"band":"avoid","until":"by 2026-10-30T11:00:00-07:00"}`},
-		{"a demand that is a string", `{"window":"none","demand":"weird"}`, "band: no 5h window", ""},
-		{"a demand that is a list", `{"window":"none","demand":[]}`, "band: no 5h window", ""},
-		{"an until that is a number", `{"window":"none","demand":{"until":5}}`, "band: no 5h window", ""},
-		{"a demand of nulls", `{"window":"none","demand":{"band":null,"until":null}}`, "band: no 5h window", ""},
+	for _, c := range []struct{ name, body string }{
+		{"no demand", `{"window":"none"}`},
+		{"an old demand", `{"window":"none","demand":{"band":"avoid","until":"2026-10-30T11:00:00-07:00","next":{"band":"free"}}}`},
+		{"an old demand in UTC", `{"window":"none","demand":{"band":"avoid","until":"2026-10-30T18:05:00Z"}}`},
+		{"an old demand with no band", `{"window":"none","demand":{"until":"2026-10-30T11:00:00-07:00"}}`},
+		{"a null demand", `{"window":"none","demand":null}`},
+		{"a demand that is a string", `{"window":"none","demand":"weird"}`},
+		{"a demand that is a list", `{"window":"none","demand":[]}`},
+		{"a demand of nulls", `{"window":"none","demand":{"band":null,"until":null}}`},
 	} {
 		put(effects.BandTool, c.body)
 		out, js, p := build(env)
@@ -272,18 +268,14 @@ func TestAR98_4_PlanShowsBand(t *testing.T) {
 				lines = append(lines, l)
 			}
 		}
-		if fmt.Sprint(lines) != fmt.Sprint([]string{c.line}) {
-			t.Fatalf("%s: band lines %q, want %q", c.name, lines, c.line)
+		if fmt.Sprint(lines) != fmt.Sprint([]string{"band: no 5h window"}) {
+			t.Fatalf("%s: band lines %q, want only %q", c.name, lines, "band: no 5h window")
 		}
-		if without := strings.Replace(out, c.line+"\n", "", 1); without != today {
+		if without := strings.Replace(out, "band: no 5h window\n", "", 1); without != today {
 			t.Fatalf("%s: the rest of the print moved:\n%s\nwant:\n%s", c.name, without, today)
 		}
-		want := `"band":{"window":"none"`
-		if c.demand != "" {
-			want += "," + c.demand
-		}
-		if !strings.Contains(js, want+"}") {
-			t.Fatalf("%s: the JSON %s; want it holding %s}", c.name, js, want)
+		if want := `"band":{"window":"none"}`; !strings.Contains(js, want) || strings.Contains(js, "demand") {
+			t.Fatalf("%s: the JSON %s; want it holding %s and no demand", c.name, js, want)
 		}
 		if p.Band == nil || p.Band.Window != "none" {
 			t.Fatalf("%s: the plan's band %+v", c.name, p.Band)

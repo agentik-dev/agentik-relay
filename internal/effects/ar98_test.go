@@ -13,7 +13,7 @@ import (
 // `window` and `resume_at` read through OSBand.Ask, absent or null empty;
 // ResumeAfter takes a `resume_at` that parses and is after now, and nothing
 // else; Reset keeps its signature and its reading; ReadBandFile reads the
-// file Reset finds, its top level's `window` and `demand`.
+// file Reset finds, its top level's `window`.
 func TestAR98_2_ResetReadsAnswerResumeAt(t *testing.T) {
 	dir := t.TempDir()
 	file := filepath.Join(dir, BandTool)
@@ -75,29 +75,16 @@ func TestAR98_2_ResetReadsAnswerResumeAt(t *testing.T) {
 	}
 	put(strings.SplitN(oldSessionConfig, "/", 2)[0], `{"window":"five_hour","resetsAt":"2026-10-30T10:30:00-07:00"}`)
 	f, err := ReadBandFile(OSFS{}, env)
-	if err != nil || f.Window != "five_hour" || f.Demand != nil {
+	if err != nil || f.Window != "five_hour" {
 		t.Fatalf("the old folder: %+v, %v", f, err)
 	}
-	put(BandTool, `{"window":"none","demand":{"band":"avoid","until":"2026-10-30T11:00:00-07:00","next":{"band":"free"}}}`)
+	put(BandTool, `{"window":"none"}`)
 	f, err = ReadBandFile(OSFS{}, env)
-	if err != nil || f.Window != "none" || f.Demand == nil || f.Demand.Band != "avoid" || f.Demand.Until != "2026-10-30T11:00:00-07:00" {
+	if err != nil || f.Window != "none" {
 		t.Fatalf("the new folder: %+v, %v", f, err)
 	}
 	if _, err := rb.Reset(); err == nil || !strings.Contains(err.Error(), "no resetsAt") {
 		t.Fatalf("Reset on a `none` file: %v, want no resetsAt", err)
-	}
-	// Amendment 1, ruling 4: a `demand` of the wrong shape is dropped, and the
-	// file's window still reads.
-	for _, demand := range []string{`"weird"`, `[]`, `5`, `true`, `null`, `{"until": 5}`, `{"band": 5, "until": "2026-10-30T11:00:00-07:00"}`, `{"band": "avoid", "until": []}`, `{"band":null,"until":null}`, `{"band":null,"until":"2026-10-30T11:00:00-07:00"}`, `{"band":"avoid","until":null}`} {
-		put(BandTool, `{"window":"none","demand":`+demand+`}`)
-		f, err = ReadBandFile(OSFS{}, env)
-		if err != nil || f.Window != "none" || f.Demand != nil {
-			t.Fatalf("demand %s: read %+v, %v; want window none, no demand", demand, f, err)
-		}
-	}
-	put(BandTool, `{"window":"none","demand":{"until":"2026-10-30T11:00:00-07:00"}}`)
-	if f, err = ReadBandFile(OSFS{}, env); err != nil || f.Demand == nil || f.Demand.Band != "" || f.Demand.Until != "2026-10-30T11:00:00-07:00" {
-		t.Fatalf("a demand with no band: %+v, %v", f, err)
 	}
 	put(BandTool, `{"window":5}`)
 	if _, err := ReadBandFile(OSFS{}, env); err == nil {

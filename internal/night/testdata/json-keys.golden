@@ -48,9 +48,6 @@ gate verify.main_last
 gate verify.name
 gate verify.status
 plan band
-plan band.demand
-plan band.demand.band
-plan band.demand.until
 plan band.window
 plan block
 plan breaker
