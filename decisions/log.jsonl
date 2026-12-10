@@ -1,0 +1,17 @@
+{"event":"migrate","date":"2026-12-10","archive":{"DECISIONS.md":"sha256:89499f2244f63fceac8256ba736905aae1c91a3f48da694c6fd4de38e82fd1b2"},"next":17}
+{"event":"import","adr":1,"date":"2026-12-10","digest":"sha256:7eea212742a034a688bd77a0100d3e9f5c8d477ed7b9d5a6c3c7f7e0b681bc06","adds":["1.0"],"retires":[]}
+{"event":"import","adr":2,"date":"2026-12-10","digest":"sha256:13c510d4fda24ac5ed44002a72ccabee550aa8476f838620664c5a89b7075b10","adds":["2.0"],"retires":[]}
+{"event":"import","adr":3,"date":"2026-12-10","digest":"sha256:6685bddae04a9b1660e59394dd605008aff66b6d525b48d2e166742edefeec2a","adds":["3.0"],"retires":[]}
+{"event":"import","adr":4,"date":"2026-12-10","digest":"sha256:ff298f5b651566ab1a7a581cf902be89973bcc2e68b41d1566c13320a68fea0d","adds":["4.0"],"retires":[]}
+{"event":"import","adr":5,"date":"2026-12-10","digest":"sha256:6bcfcf322e1d774d04b6716b8dfae2d9954e9c2f18f0ae89f2e7e497830b1d5a","adds":["5.0"],"retires":[]}
+{"event":"import","adr":6,"date":"2026-12-10","digest":"sha256:df32ac08fecf6963e5b3d1c016b8ec10666e1869b4742629e8bb2b59b448c455","adds":["6.0"],"retires":[]}
+{"event":"import","adr":7,"date":"2026-12-10","digest":"sha256:cf8c1435ff8f41db2e283be21bbaaf11f3c6d6a00cb37585cafffeda8a0164c6","adds":["7.0"],"retires":[]}
+{"event":"import","adr":8,"date":"2026-12-10","digest":"sha256:e03cda9fa262bc98b954f4be1be703d8433e2463e2a9bef7530da596e423541f","adds":["8.0"],"retires":[]}
+{"event":"import","adr":9,"date":"2026-12-10","digest":"sha256:f4212517f45d07943c12061bcbcfdf6915541a63d1e40f53fb16da5a1534eed8","adds":["9.0"],"retires":[]}
+{"event":"import","adr":10,"date":"2026-12-10","digest":"sha256:c6e859fd45222b513699420e4ed45550d2bdc6a40e1b9f7efd6fb7477970be45","adds":["10.0"],"retires":[]}
+{"event":"import","adr":11,"date":"2026-12-10","digest":"sha256:2357e6c2e8effb9ebab64cc8f195efb4077c888cbe65eb3dd96627a9b87457a0","adds":["11.0"],"retires":[]}
+{"event":"import","adr":12,"date":"2026-12-10","digest":"sha256:046958e78c498fc3c97ecbd555d60fac0876bdfa3a746b502ba39ba31683f1d8","adds":["12.0"],"retires":[]}
+{"event":"import","adr":13,"date":"2026-12-10","digest":"sha256:6e5c3e367a871727983c090120fe7cd12f43ba3fd35ace21e373077b1c74d725","adds":["13.0"],"retires":[]}
+{"event":"import","adr":14,"date":"2026-12-10","digest":"sha256:51daf4b583834aa5a2c6bbdaf486b8e949abc52b81b921f08b300ad430a13a2a","adds":["14.0"],"retires":[]}
+{"event":"import","adr":15,"date":"2026-12-10","digest":"sha256:98f76a11b53addaf3e5bb3f2cc00a8a3a962fb906b0767aae8ad9eae7d301313","adds":["15.0"],"retires":[]}
+{"event":"import","adr":16,"date":"2026-12-10","digest":"sha256:04b483d996815fb605a57e6d47db451607fd46cee68400d71f9868ea9cf19cdb","adds":["16.0"],"retires":[]}
