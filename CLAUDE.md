@@ -13,7 +13,6 @@ The ADRs in force, one line each; `agentik decisions show N` reads one.
 - 8 The guard's shell reader (The guards)
 - 9 The guard's zsh test table (The guards)
 - 10 The gate's verify time limit (The gate)
-- 11 Should a night switch to a second model when one model's limit is hit (Usage limits)
 - 12 When one model's limit is hit, should only that model's rows pause (Usage limits)
 - 13 The relay: one child, one worktree, one branch (The night)
 - 14 A packet is a slice that fits one sitting (Packets)
