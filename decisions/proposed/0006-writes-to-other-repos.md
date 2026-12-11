@@ -1,0 +1,26 @@
+---
+adr: 6
+title: Writes to other repos
+status: proposed
+area: The orchestrator row
+date: 2026-09-29
+source: the owner's answer to decision 6, given in the selector, example-mac sitting 2026-09-28-6; design/relay-orchestrator-r1.md
+---
+# ADR 6: Writes to other repos
+
+## Context
+(2026-09-29; the owner's answer to decision 6, given in the selector, example-mac sitting 2026-09-28-6; design/relay-orchestrator-r1.md)
+
+A run with no one watching must not change a repository other than the one it was started in. The binary enforces part of this: the `hooks.RootWrite` guard (`rootWrite` in `internal/hooks/guards.go`) denies a row's git command that may run in the root checkout outside the row's worktree, but no guard denies a write to a sibling repository. The gate admits an intake file anywhere its bounds allow: `gate.orchestratorInside` admits every path outside `gate.pinnedPaths` and the harness, and `gate.RulesPaths` holds `history/sessions/NEXT` (`internal/gate/gate.go`); in this repository's own clone, `history/` is kept outside (`agentik records`).
+
+## Decision
+- 6.1 `gate.orchestratorInside` MUST admit into an orchestrator row's bounds a path, such as an intake file under `history/sessions/`, that lies outside `gate.pinnedPaths` and the row's harness.
+- 6.2 In a row whose project directory is a relay worktree, the `hooks.RootWrite` guard MUST deny a git command that may run inside the root checkout and outside that worktree.
+
+## Consequences
+A contributor who needs work in several repositories runs it in an attended session, and an orchestrator sitting files a cross-repo ask as a file in its own repository.
+
+## Coverage
+- 6.2: An orchestrator row writes only its own repo.
+- 6.1: It reads a sibling repo as plain files and files a cross-repo ask as an intake file in its own `history/sessions/`.
+- preference: Work that writes several repos, such as example-ops's cross-repo moves, stays in an attended sitting.
