@@ -18,7 +18,7 @@ A run with no one watching must not change a repository other than the one it wa
 - 6.2 In a row whose project directory is a relay worktree, the `hooks.RootWrite` guard MUST deny a git command that may run inside the root checkout and outside that worktree.
 
 ## Consequences
-A contributor who needs work in several repositories runs it in an attended session, and an orchestrator sitting files a cross-repo ask as a file in its own repository.
+A contributor who needs work in several repositories runs it in an attended session, and an orchestrator session files a cross-repo ask as a file in its own repository.
 
 ## Coverage
 - 6.2: An orchestrator row writes only its own repo.

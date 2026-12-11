@@ -11,7 +11,7 @@ source: the owner's answer to decision 8, the owner's word in the observer sessi
 ## Context
 (2026-09-30; the owner's answer to decision 8, the owner's word in the observer session, 2026-09-30 21:00)
 
-Three review rounds found shapes that hid a `git push` or a `agentik-relay run` from the hand-written reader, so the guard reads each command through a real shell parser instead. Evidence: `internal/hooks/treereader.go` (`treeSegments`, `dialects`, `parse`), `internal/hooks/guards.go` (`segments`, `Segments`, `Unreadable`, `unreadMark`, the row's guard set), `go.mod`; the hand-written reader is kept unreached as `handSegments` in `internal/hooks/guards.go`, and the design record is `design/guard-parser-r1.md`.
+Three review rounds found shapes that hid a `git push` or a `agentik relay run` from the hand-written reader, so the guard reads each command through a real shell parser instead. Evidence: `internal/hooks/treereader.go` (`treeSegments`, `dialects`, `parse`), `internal/hooks/guards.go` (`segments`, `Segments`, `Unreadable`, `unreadMark`, the row's guard set), `go.mod`; the hand-written reader is kept unreached as `handSegments` in `internal/hooks/guards.go`, and the design record is `design/guard-parser-r1.md`.
 
 ## Decision
 - 8.1 `hooks.segments` MUST read each Bash command through `treeSegments`, which parses it with `mvdan.cc/sh/v3/syntax` under each grammar of `dialects` (`syntax.LangBash` and `syntax.LangZsh`).
