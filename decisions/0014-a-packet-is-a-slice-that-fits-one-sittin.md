@@ -14,16 +14,7 @@ source: the owner's acceptance of 2026-12-10, hq sitting 2026-12-10-8
 A packet is sized so that one builder finishes it in one session and a reader can check it by its acceptance table. The code bounds its bytes and its shape but counts no acts: `Parse` in `internal/packet/packet.go` refuses a packet at or over `Ceiling` bytes, a header table without the rows of `Rows` in order or with one empty, and an `acceptance` row with no item; `LoadConfig` in `internal/effects/config.go` keeps the queue's path (`DefaultQueue`, `relay/queue.yaml`) under the repo; `packetDiffers` in `internal/gate/gate.go` reads a row's packet at `PacketDir`/<id>.md in the row's own tree.
 
 ## Decision
-- 14.1 `packet.Parse` MUST refuse a packet of `Ceiling` (9216) bytes or more.
-- 14.2 `packet.Parse` MUST refuse a packet whose header table lacks one of the rows of `Rows`, holds one out of order, or leaves one empty.
-- 14.3 `packet.Parse` MUST refuse a packet whose `acceptance` row holds no item.
-- 14.4 `LoadConfig` MUST refuse a `queue` path that leaves the repo.
-- 14.5 `packetDiffers` MUST read a row's committed packet at `PacketDir` (`design/packets`), `<id>.md`, in the row's own tree.
+A packet is a small, finishable slice with an acceptance table; about four acts fit one builder. Each target repo is the home of its own queue and its own packets, as the Go relay is designed. The builder's copy-in at its first act, the skipped copy-in a row may declare, and the one packet-writer sitting left, for a packet that needs the target repo's toolchain first, are entries 2 and 1.
 
 ## Consequences
 A contributor writes each packet under `Ceiling` bytes with its full header table, in the target repo, and splits a larger slice into rows; how many acts a packet holds is the author's judgment, since no code counts them.
-
-## Coverage
-- 14.1 to 14.3: A packet is a small, finishable slice with an acceptance table; about four acts fit one builder.
-- 14.4 to 14.5: Each target repo is the home of its own queue and its own packets, as the Go relay is designed.
-- context: The builder's copy-in at its first act, the skipped copy-in a row may declare, and the one packet-writer sitting left, for a packet that needs the target repo's toolchain first, are entries 2 and 1.

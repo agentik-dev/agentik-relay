@@ -14,12 +14,7 @@ source: the owner's acceptance of 2026-12-10, hq sitting 2026-12-10-8
 A row's code runs unattended, so only the owner publishes it; the entry also planned a full check and a push of main by the relay after an orchestrated run's merges, which the binary does not do today: `internal/prompt/orchestrator.go` names that push as not yet built (`orchestratorFormat`, "less ar32c's push"), the queue has no `push` key (`internal/queue/queue.go`, the row keys), and every relay worktree refuses a push. Evidence: `internal/hooks/guards.go` (`Push`, added first in a row's guard set) and `internal/effects/git.go` (`InstallPrePush`, `PrePushHook`).
 
 ## Decision
-- 4.1 In a row (`RELAY_ROW` set), the `hooks.Push` guard MUST deny `git push`, `git send-pack`, `git http-push` and `git subtree push`.
-- 4.2 `effects.OSGit.InstallPrePush` MUST give each relay worktree its own pre-push hook, `effects.PrePushHook`, which refuses every push.
+After an orchestrated night's merges, the relay runs the repo's full check in a linked worktree of the root and, when the row says `push: main`, pushes main through the repo's pre-push gate. A relay child still never pushes.
 
 ## Consequences
 A contributor publishes a run's merged work by hand after reading it; no row, and no code path of the relay, pushes.
-
-## Coverage
-- context: After an orchestrated night's merges, the relay runs the repo's full check in a linked worktree of the root and, when the row says `push: main`, pushes main through the repo's pre-push gate.
-- 4.1 to 4.2: A relay child still never pushes.

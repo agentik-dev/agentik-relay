@@ -10,84 +10,73 @@ format: 2
 ## In force
 
 ### Packets
-- 1.1 When the config key `packets` names a directory, `gate.Run` MUST read a build row red when its `design/packets/<id>.md` (`gate.PacketDir`) at the branch head is missing or differs byte for byte from the file `gate.PacketSource` finds for the row there.
-- 1.2 `gate.Run` MUST record the `packet-source` check as skipped, and compare nothing, for a row whose `Verify.CopyInSkipped` is set or whose file the `packets` directory does not hold.
-- 1.3 `agentik relay run` MUST set `Verify.CopyInSkipped` for the session of an orchestrator row (`queue.KindOrchestrator`).
-- 2.1 `queue.Validate` MUST report a problem for a build row whose `packet` key is empty or names a file that is missing from the repository.
-- 2.2 `queue.Load` MUST refuse to read a row's `packet` path that is absolute or climbs out of the repository, with the problem `packet path leaves the repo`.
-- 2.3 `queue.Validate` MUST report a problem for a row whose `id` is not the file stem of its `packet` path.
-- 2.4 `internal/prompt/rules.txt` MUST tell the session, as act 0 before any other act, to copy a packet that lies outside the repository verbatim into `design/packets/<row>.md` and commit that file alone.
-- 2.5 `internal/prompt/rules.txt` MUST tell the session that it is headless (`claude -p`) and that it ends when its turn ends.
-- 2.6 The CONTEXT line (`contextFormat` in `internal/prompt/template.go`) MUST name the row's packet after `your packet:`.
-- 2.7 `packet.Parse` MUST refuse a packet whose six numbered sections, titled as `packet.SectionTitles` lists, are missing, extra or out of order.
-- 2.8 `packet.Parse` MUST refuse, for a packet id outside `legacy` and `spent`, an acceptance line that `packet.Unbounded` reports, such as one whose verb is off the acceptance `allowlist`.
-- 14.1 `packet.Parse` MUST refuse a packet of `Ceiling` (9216) bytes or more.
-- 14.2 `packet.Parse` MUST refuse a packet whose header table lacks one of the rows of `Rows`, holds one out of order, or leaves one empty.
-- 14.3 `packet.Parse` MUST refuse a packet whose `acceptance` row holds no item.
-- 14.4 `LoadConfig` MUST refuse a `queue` path that leaves the repo.
-- 14.5 `packetDiffers` MUST read a row's committed packet at `PacketDir` (`design/packets`), `<id>.md`, in the row's own tree.
+
+#### ADR 1: A row may declare its packet copy-in skipped, and the gate then compares nothing
+
+When a packets source is configured, the gate compares the packet committed under `design/packets/` against the source for every row, and a mismatch or a missing copy reads red. A row that leaves its packet at its source on purpose, as a review row does when its prompt names a path the public-hygiene scan refuses in this repository (the adv-16 precedent, dd8bd3f), declares the copy-in skipped in its queue row; for that row the gate runs no comparison and records the check as skipped. The field's name and its place in the queue schema are the builder's.
+
+#### ADR 2: Packets are written before their rows and copied in at act 0
+
+A packet is written before its row runs, by the sitting that cuts it or by a helper agent that sitting spawns; no row gets a packet-writer sitting, since those sittings took 58 of run 13's 183 sittings and $261 of its $653. The Go queue's `packet` lies inside the repository (relay-r1 §3), so the cutting sitting commits the packet at `design/packets/<row>.md` on main, with its queue row, before the night. Act 0 comes before any other act: a packet that lies outside the repository is copied verbatim into `design/packets/<row>.md` and committed alone, so the history shows what each row was asked. `internal/prompt/rules.txt` carries act 0 and the headless sentences, and the CONTEXT line names the packet. A packet that needs the target repository's toolchain before it can be written keeps its packet-writer sitting. Every packet follows relay-r1 §2, its writer's appended notes included: under 9,216 bytes, six sections, and acceptance on the allowlist.
+
+#### ADR 14: A packet is a slice that fits one sitting
+
+A packet is a small, finishable slice with an acceptance table; about four acts fit one builder. Each target repo is the home of its own queue and its own packets, as the Go relay is designed. The builder's copy-in at its first act, the skipped copy-in a row may declare, and the one packet-writer sitting left, for a packet that needs the target repo's toolchain first, are entries 2 and 1.
 
 ### The gate
-- 10.1 `effects.Config.VerifyLimit` MUST return the config's `verify_seconds` when it is set, and `effects.Timeout` (900 s) when it is unset.
-- 10.2 The config loader (`effects.Config.apply`) MUST refuse a `verify_seconds` that is not an integer from 1 to `effects.MaxVerifySeconds` (3600).
-- 10.3 For a verify line that exits 0, `agentik relay doctor --verify` MUST suggest the `verify_seconds` that `effects.SuggestVerifySeconds` gives: twice the time taken, rounded up to a whole minute, at least 900 and at most `effects.MaxVerifySeconds`.
-- 10.4 `gate.Run` MUST read a verify line cut at its limit red with the reason `verify-cut` (`relay.VerifyCut`) and the detail `verify cut at <n> s`.
-- 15.1 `relay.Decide` MUST return `FailedResult` with `StreamError` for a gathered gate with no `Unrun` cause when the child's result was missing or its `is_error` was true.
-- 15.2 `relay.Decide` MUST return `GreenResult` only when the child made a commit, its tree is clean, and the verify check's status is one that `passes` accepts.
-- 15.3 `verifyLine` MUST resolve the queue's `verify: auto` to `make check` when `make -n check` exits 0 in the repo root.
-- 15.4 `verify` in `internal/gate/gate.go` MUST mark a verify line cut at its limit `CheckRed`, whatever the line's exit on main.
-- 15.5 `verify` in `internal/gate/gate.go` MUST mark a failing verify line `CheckSameAsMain` when its exit and last line equal its baseline's on main.
-- 15.6 `passes` MUST accept `CheckSameAsMain` as a pass.
-- 15.7 `relay.Decide` MUST return `Unrun`, never `GreenResult`, when the gate did not gather its facts.
-- 15.8 `relay.Step` MUST move a row from `Exited` to `Red` on `GateUnrun`.
-- 15.9 `relay.NightStep` MUST keep a `NightRunning` run running on `OnSittingRed`.
-- 15.10 `relay.NightStep` MUST stop a running run with the reason on `OnSittingFailed` when the reason is in `SittingFailures`.
-- 15.11 `night.Run` MUST kill every running row with `Auth` when one row fails with `Auth`.
-- 15.12 `OSGit.WorktreeRemove` MUST NOT force a worktree's removal, so a child's uncommitted files stay in its tree.
-- 15.13 `pauseFor` MUST return a pause, not a stop, for a `stream.KindWindow` limit that names a reset later than any reset the run last woke from, while the run is not draining, has taken fewer than `MaxPauses` (12) pauses, and the wake lies before `--until` or, with no `--until`, within `PauseReach` (6 hours).
-- 15.14 `pauseFor` MUST set the wake of a limit that names no reset to the hit plus `FallbackWait` (30 minutes).
-- 15.15 `relay.NightStep` MUST move a `NightPaused` run to `NightRunning` on `OnWake`.
-- 15.16 `ResumeBlock` MUST list the commits since the cut and the uncommitted paths and end with `resumeSentence`, which tells the child to continue from the first act its commits do not cover.
+
+#### ADR 10: The gate's verify time limit
+
+A repo's relay config may carry its own verify limit; when it is unset, the limit stays 900 s. `agentik relay doctor --verify` measures the repo's verify line and suggests a limit. A verify line cut at its limit reads red with a reason that says the line was cut, never with an empty reason.
+
+#### ADR 15: The gate, and what a red row does
+
+A child whose result is an error is red. Otherwise the row is green only when three checks hold: the child made a commit, its tree is clean, and the verify line is green or exits as its baseline on main did. The verify line is the repo's own `make check` by default, cut at entry 10's limit. A line already red on main is compared, never failed on its own. A gate that could not run is unrun, and unrun is red: unknown is never a pass. A red row is parked with its reason, never retried the same day; a new attempt is a new row with a new id. A gate red moves the night on; a sitting failure stops it. An expired login stops the whole run, not one row: the child's uncommitted files stay in its tree, and the next attempt is free. A usage limit pauses the run and no longer stops it: the turn it ended stands as it is, the child's uncommitted files stay in its tree, a wake armed across the plan's reset re-enters the loop, and the sitting reads its charter's act in flight before it starts anything, so no act is duplicated; agentik-session's launcher, `agentik session run`, restarts a sitting the same way. One model's own limit pauses only that model's rows (entry 12).
 
 ### The guards
-- 8.1 `hooks.segments` MUST read each Bash command through `treeSegments`, which parses it with `mvdan.cc/sh/v3/syntax` under each grammar of `dialects` (`syntax.LangBash` and `syntax.LangZsh`).
-- 8.2 In a row (`RELAY_ROW` set), the `hooks.Unreadable` guard MUST deny a command the reader marks `unreadMark`, as it marks a line that either grammar of `dialects` fails to parse.
-- 8.3 The module in `go.mod` MAY require `mvdan.cc/sh/v3` as an outside dependency.
-- 9.1 `hooks.segments` MUST NOT reach `handSegments`, the reader kept from before the tree reader.
+
+#### ADR 8: The guard's shell reader
+
+Inside a relay row, the guard parses each Bash command with the mvdan.cc/sh Go library and judges every command in the syntax tree. A line the parser rejects is denied inside a row, and so is a zsh-only spelling the parser does not know. agentik-relay takes mvdan.cc/sh as its first outside dependency. The hand-written reader in internal/hooks/guards.go is replaced by packets that follow a design record with one refuter round; until they land, the reader stays as AR44 left it and takes no further patch.
+
+#### ADR 9: The guard's zsh test table
+
+The owner writes the table of about twenty zsh-only spellings, each shown read or denied, in one test file and at a time of the owner's choosing; no helper writes it, because Claude Code's safety check stops a helper that composes those lines. The tree reader (AR46, merged at 98f488c) stays live meanwhile, and the table stays an open risk in design/guard-parser-r1.md. Packet 3, which deletes the hand-written reader, waits for the table.
 
 ### The night
-- 13.1 `night.Run` MUST run at most one child at a time when `NightOptions.Parallel` is unset or under 1.
-- 13.2 `agentik relay run --orchestrate` MUST refuse a `--parallel` value above 1.
-- 13.3 `BuildPlan` MUST name each row's branch by the row's id and its worktree `.claude/worktrees/<id>` under the repo root.
-- 13.4 `BuildPlan` MUST cut a row's branch from the row's `base` when it names one and from `main` otherwise.
-- 13.5 `Stage` MUST refuse to stage a row whose worktree path or branch already exists.
-- 13.6 `Stage` MUST refuse to stage a row whose worktree lock `takeLock` cannot take or in whose worktree `LiveClaude` finds a live claude.
-- 13.7 `Queue.Validate` MUST report a problem for a row id that does not match `idShape`, `^[A-Za-z0-9][A-Za-z0-9._-]*$`.
-- 13.8 `Open` MUST start the tmux session `relay-<night>` whose first window watches the run's status when the tmux mode is `auto` or `required` and tmux is present.
-- 13.9 `RowStatus` MUST carry the row's acts in `Acts` as their commits land.
-- 16.1 `RunRow` MUST write the soft request at `hooks.SoftPath` and a `soft` line once the child's context reaches `SoftLine` (0.9) of the row's context ceiling.
-- 16.2 `RunRow` MUST kill the child with the reason `CeilingKill` once its context reaches `HardCap` (1.2) of the row's context ceiling.
-- 16.3 `RunRow` MUST send SIGTERM when it kills a child and SIGKILL only if the child has not exited `KillGrace` (30 seconds) later.
-- 16.4 `RunRow` MUST write in each `exit` line a `tune` record holding `soft_turn`, `commit_turn`, `context_exit` and `killed`.
-- 16.5 `night.Run` MUST write a `stop` line holding the run's `reason` and `detail` to the run's ledger when the run ends without an internal error.
-- 16.6 `agentik relay run` MUST send notices to `ntfy` only when the config names both `ntfy.url` and `ntfy.topic` and `--no-notify` is absent.
+
+#### ADR 13: The relay: one child, one worktree, one branch
+
+The relay runs unattended, headless Claude Code sittings from a program of rows, one child at a time. Each row runs in its own worktree on a branch named for the row, cut from main, or from an earlier row's branch when rows form a chain the owner merges in order. A row id is one word. The child never pushes (entry 4); the driver reads its ledger line, never its transcript. The driver must show a live view: the rows, the acts as commits land, the live line. The Go relay of this repo, run as `agentik relay`, is the only driver.
+
+#### ADR 16: How a row and a night stop
+
+A classifier refusal is final for the run. When the auto-mode classifier refuses an act, such as a merge, the orchestrator never retries or routes around it. The act becomes the owner's, and dependent rows chain from the refused row's branch as their base. The ceiling kill is for runaway tasks. A relay child is asked to stop at 90% of its row's context ceiling, so it lands the act in flight. The hard kill comes at 120% of the ceiling or later. Each exit records what would tune the kill; it is tuned from those records, never made more rigid. A night's stops and questions go to its log, and the owner reads them in the morning. An ntfy topic is optional, and the owner is not notified overnight (entry 7).
 
 ### The orchestrator row
-- 3.1 `queue.Validate` MUST report a problem for a second orchestrator row in one queue (`orchestratorQueueProblems`).
-- 3.2 `night.PidFile` MUST refuse with `NestedError` while another process holds the account's lock port (`LockPort`: `LockPortBase` 20000 plus the uid modulo `LockPortSpan` 10000).
-- 4.1 In a row (`RELAY_ROW` set), the `hooks.Push` guard MUST deny `git push`, `git send-pack`, `git http-push` and `git subtree push`.
-- 4.2 `effects.OSGit.InstallPrePush` MUST give each relay worktree its own pre-push hook, `effects.PrePushHook`, which refuses every push.
-- 5.1 `night.RenderSitting` MUST put the run's words, from `agentik relay run --words` or else the queue's top-level `words` key, in the orchestrator session's CONTEXT line (`orchestratorFormat`).
-- 5.2 `night.RenderSitting` MUST put the count of open questions in `OPEN-QUESTIONS.md` (`night.OpenQuestionsFile`) at main in the orchestrator session's CONTEXT line.
-- 6.1 `gate.orchestratorInside` MUST admit into an orchestrator row's bounds a path, such as an intake file under `history/sessions/`, that lies outside `gate.pinnedPaths` and the row's harness.
-- 6.2 In a row whose project directory is a relay worktree, the `hooks.RootWrite` guard MUST deny a git command that may run inside the root checkout and outside that worktree.
-- 7.1 `agentik relay run --orchestrate` MUST refuse to start when the config lacks `ntfy.url` or `ntfy.topic`, unless `--no-notify` is given (`orchestrateRefusalFor`).
-- 7.2 With `--no-notify`, `agentik relay run` MUST send every notice only to the run's log through `effects.LogNotify`.
+
+#### ADR 3: Two repos at once
+
+One orchestrated night serves one repo. The account's lock allows one relay at a time, so while one repo's orchestrator runs as a night, any other repo's orchestrator stays attended.
+
+#### ADR 4: Who pushes after a night
+
+After an orchestrated night's merges, the relay runs the repo's full check in a linked worktree of the root and, when the row says `push: main`, pushes main through the repo's pre-push gate. A relay child still never pushes.
+
+#### ADR 5: The owner's answers during a night
+
+While a night runs, the owner answers with `agentik relay words "<text>"`, which only the owner's terminal may run: a row and a helper are refused. The next orchestrator sitting receives the text and records it with `agentik decisions answer`. Stopping the night, answering in the file, committing and starting again always works too.
+
+#### ADR 6: Writes to other repos
+
+An orchestrator row writes only its own repo. It reads a sibling repo as plain files and files a cross-repo ask as an intake file in its own `history/sessions/`. Work that writes several repos, such as example-ops's cross-repo moves, stays in an attended sitting.
+
+#### ADR 7: Notices keep quiet hours
+
+Notices keep quiet hours, not nights: the config names a quiet window (the owner's is 21:00 to 07:00, America/Los_Angeles), and a notice raised inside it goes to the log only. When the window ends and the run is still going, one catch-up notice gives the count of those held, never their text; outside the window, an unattended run notifies as it goes, whatever the hour it started. An orchestrated run refuses to start with no ntfy topic unless it is started with `--no-notify`, which keeps every notice of that run in its log.
 
 ### Usage limits
-- 12.1 `pauseFor` MUST set a pause's `Scope` to the limit's `Scope` when the limit's `Kind` is `stream.KindModel` and it names a reset.
-- 12.2 `ofModel` MUST report a row's model as in a scope word only when the model, lowered and cut at every rune that is not a letter or digit, holds that word as one piece, or when the scope is empty.
-- 12.3 `night.Run` MUST kill and pause only the running rows that `inScope` reports in a model pause's scope, and keep the other rows running.
-- 12.4 `night.Run` MUST NOT start a row that `inScope` reports in the paused scope while the run is paused.
-- 12.5 `pauseFor` MUST set the wake of a limit that names a reset to that reset plus `WakeSlack` (2 minutes).
-- 12.6 `pauseFor` MUST leave `Scope` empty for a `stream.KindWindow` limit, so that its pause holds every row.
+
+#### ADR 12: When one model's limit is hit, should only that model's rows pause
+
+When one model's own limit is hit and names its reset, only that model's rows pause; rows on other models keep running, and the paused rows continue at the reset (packet AR71). The five-hour window's limit still pauses the whole night, as the owner ruled on 10-10. Entry 15 carries this sentence, by citation.

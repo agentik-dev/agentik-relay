@@ -14,13 +14,7 @@ source: the owner's acceptance of 2026-12-10, hq sitting 2026-12-10-8
 A run with no one watching must not change a repository other than the one it was started in. The binary enforces part of this: the `hooks.RootWrite` guard (`rootWrite` in `internal/hooks/guards.go`) denies a row's git command that may run in the root checkout outside the row's worktree, but no guard denies a write to a sibling repository. The gate admits an intake file anywhere its bounds allow: `gate.orchestratorInside` admits every path outside `gate.pinnedPaths` and the harness, and `gate.RulesPaths` holds `history/sessions/NEXT` (`internal/gate/gate.go`); in this repository's own clone, `history/` is kept outside (`agentik records`).
 
 ## Decision
-- 6.1 `gate.orchestratorInside` MUST admit into an orchestrator row's bounds a path, such as an intake file under `history/sessions/`, that lies outside `gate.pinnedPaths` and the row's harness.
-- 6.2 In a row whose project directory is a relay worktree, the `hooks.RootWrite` guard MUST deny a git command that may run inside the root checkout and outside that worktree.
+An orchestrator row writes only its own repo. It reads a sibling repo as plain files and files a cross-repo ask as an intake file in its own `history/sessions/`. Work that writes several repos, such as example-ops's cross-repo moves, stays in an attended sitting.
 
 ## Consequences
 A contributor who needs work in several repositories runs it in an attended session, and an orchestrator session files a cross-repo ask as a file in its own repository.
-
-## Coverage
-- 6.2: An orchestrator row writes only its own repo.
-- 6.1: It reads a sibling repo as plain files and files a cross-repo ask as an intake file in its own `history/sessions/`.
-- preference: Work that writes several repos, such as example-ops's cross-repo moves, stays in an attended sitting.
