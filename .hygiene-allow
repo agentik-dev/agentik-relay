@@ -120,3 +120,10 @@ decisions/log.jsonl: sibling
 decisions/proposed/*: sibling
 # The log's merge line names its folder.
 .gitattributes: sibling
+# mv5a-relay-spec-allow: the spec store holds the statement text the ledger held.
+# The spec store's view, the statements naming sibling tools.
+SPEC.md: sibling
+# The spec records of the store.
+spec/*.md: sibling
+# The spec store's log.
+spec/log.jsonl: sibling
